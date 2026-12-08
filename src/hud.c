@@ -74,7 +74,7 @@ void hud_print_banner(const HudConfig *cfg, const char *subtitle) {
     const char *vb = vbar(cfg);
     hud_apply_palette(cfg);
     hud_print_box_line(cfg, 'T', 78);
-    printf("  %s %s[URA]%s UMABELLI // TRACEN COGITATOR (GLOBAL 2ND ANNI ENGINE)            %s\n",
+    printf("  %s %s[URA]%s UMABELLI // TRACEN COGITATOR (GLOBAL 2ND ANNI ENGINE)               %s\n",
            vb, accent_ansi(cfg->palette),
            (cfg->palette == PAL_PLAIN ? "" : palette_ansi(cfg->palette)), vb);
     printf("  %s %-74.74s %s\n", vb, subtitle, vb);
@@ -228,15 +228,15 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
     build_hp_bar((double)cs->energy, en_bar, 10, cfg->ascii_mode || cfg->palette == PAL_PLAIN);
     hud_apply_palette(cfg);
     hud_print_box_line(cfg, 'T', 82);
-    printf("  %s URA CAREER [%2d/%2d] | %-20.20s %-24.24s | G1:%2d %s\n",
+    printf("  %s URA CAREER [%2d/%2d] | %-20.20s %-24.24s | G1:%2d     %s\n",
            vb, cs->turn, cs->max_turns, cs->trainee.name, cs->trainee.title, cs->g1_wins, vb);
-    printf("  %s SPD:%4d STA:%4d PWR:%4d GUT:%4d WIT:%4d | SP:%4d | MOOD: %-6s       %s\n",
+    printf("  %s SPD:%4d STA:%4d PWR:%4d GUT:%4d WIT:%4d | SP:%4d | MOOD: %-6s           %s\n",
            vb, cs->stats.spd, cs->stats.sta, cs->stats.pwr, cs->stats.gut, cs->stats.wit,
            cs->skill_pts, mood_name(cs->mood), vb);
-    printf("  %s ENERGY:[%s] %3d/100%s                                        %s\n",
+    printf("  %s ENERGY:[%s] %3d/100%s                                       %s\n",
            vb, en_bar, cs->energy, cs->night_owl ? " [NIGHT OWL]" : "            ", vb);
     hud_print_box_line(cfg, 'M', 82);
-    printf("  %s 2D SUPPORT MATRIX (Facility x 6 Support Cards)                            %s\n", vb, vb);
+    printf("  %s 2D SUPPORT MATRIX (Facility x 6 Support Cards)                                %s\n", vb, vb);
     for (f = 0; f < 5; f++) {
         int card_cnt = 0;
         int rainbow = 0;
