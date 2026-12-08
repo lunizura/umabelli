@@ -4,5 +4,5 @@
 *.zip
 umabelli_telemetry.csv
 umabelli_report.txt
-data/hall_of_fame.txt
+umabelli_hof.txt
 test_zip_tmp/

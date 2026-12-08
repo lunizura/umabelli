@@ -1,0 +1,262 @@
+#include "hud.h"
+#include "math_util.h"
+#include "physics.h"
+#include "roster.h"
+#include <stdio.h>
+#include <string.h>
+
+static const char *palette_ansi(HudPalette p) {
+    switch (p) {
+        case PAL_GREEN: return "\033[32m";
+        case PAL_AMBER: return "\033[33m";
+        case PAL_CYAN:  return "\033[36m";
+        case PAL_SLATE: return "\033[94m";
+        default:        return "";
+    }
+}
+
+static const char *accent_ansi(HudPalette p) {
+    switch (p) {
+        case PAL_GREEN: return "\033[92m";
+        case PAL_AMBER: return "\033[93m";
+        case PAL_CYAN:  return "\033[96m";
+        case PAL_SLATE: return "\033[97m";
+        default:        return "";
+    }
+}
+
+void hud_apply_palette(const HudConfig *cfg) {
+    if (cfg->palette == PAL_PLAIN) {
+        return;
+    }
+    printf("%s", palette_ansi(cfg->palette));
+}
+
+void hud_reset_color(const HudConfig *cfg) {
+    if (cfg->palette == PAL_PLAIN) {
+        return;
+    }
+    printf("\033[0m");
+}
+
+void hud_print_box_line(const HudConfig *cfg, char kind, int width) {
+    const char *l;
+    const char *m;
+    const char *r;
+    int i;
+
+    if (cfg->ascii_mode || cfg->palette == PAL_PLAIN) {
+        l = "+";
+        m = (kind == '=') ? "=" : "-";
+        r = "+";
+    } else {
+        if (kind == 'T') {
+            l = "\xE2\x94\x8C"; m = "\xE2\x94\x80"; r = "\xE2\x94\x90";
+        } else if (kind == 'B') {
+            l = "\xE2\x94\x94"; m = "\xE2\x94\x80"; r = "\xE2\x94\x98";
+        } else {
+            l = "\xE2\x94\x9C"; m = "\xE2\x94\x80"; r = "\xE2\x94\xA4";
+        }
+    }
+
+    printf("  %s", l);
+    for (i = 0; i < width - 2; i++) {
+        printf("%s", m);
+    }
+    printf("%s\n", r);
+}
+
+static const char *vbar(const HudConfig *cfg) {
+    return (cfg->ascii_mode || cfg->palette == PAL_PLAIN) ? "|" : "\xE2\x94\x82";
+}
+
+void hud_print_banner(const HudConfig *cfg, const char *subtitle) {
+    const char *vb = vbar(cfg);
+    hud_apply_palette(cfg);
+    hud_print_box_line(cfg, 'T', 78);
+    printf("  %s %s[URA]%s UMABELLI // TRACEN COGITATOR (GLOBAL 2ND ANNI ENGINE)            %s\n",
+           vb, accent_ansi(cfg->palette),
+           (cfg->palette == PAL_PLAIN ? "" : palette_ansi(cfg->palette)), vb);
+    printf("  %s %-74.74s %s\n", vb, subtitle, vb);
+    hud_print_box_line(cfg, 'B', 78);
+    hud_reset_color(cfg);
+}
+
+static void build_hp_bar(double pct, char *out, int width, int ascii_mode) {
+    int filled = (int)((pct / 100.0) * (double)width + 0.5);
+    int i;
+    int pos = 0;
+    if (filled < 0) filled = 0;
+    if (filled > width) filled = width;
+
+    for (i = 0; i < width; i++) {
+        if (ascii_mode) {
+            out[pos++] = (i < filled) ? '#' : '.';
+        } else {
+            const char *g = (i < filled) ? "\xE2\x96\x88" : "\xE2\x96\x91";
+            out[pos++] = g[0];
+            out[pos++] = g[1];
+            out[pos++] = g[2];
+        }
+    }
+    out[pos] = '\0';
+}
+
+void hud_render_race_frame(int keyframe_idx, double sim_time,
+                           const RacerState *runners, int n_runners,
+                           const CourseSpec *course,
+                           const MonteCarloForecast *forecast,
+                           const char *event_line, void *userdata) {
+    const HudConfig *cfg = (const HudConfig *)userdata;
+    char track_canvas[MAX_RUNNERS][TRACK_COLS + 1];
+    const char *vb = vbar(cfg);
+    char hp_bar[48];
+    const char *phase_names[4] = { "EARLY-RACE", "MID-RACE", "LATE-RACE", "LAST SPURT" };
+    int leader_idx = 0;
+    int i, c;
+
+    if (cfg == NULL || cfg->playback == PLAY_INSTANT) {
+        return;
+    }
+
+    for (i = 0; i < n_runners; i++) {
+        if (runners[i].dist_m > runners[leader_idx].dist_m) {
+            leader_idx = i;
+        }
+    }
+
+    /* Render 2D track canvas using pure 1-byte ASCII tokens so column alignment stays exact. */
+    for (i = 0; i < n_runners; i++) {
+        double frac = runners[i].dist_m / (double)course->distance_m;
+        int col = (int)(frac * (double)(TRACK_COLS - 4));
+        char tag = runners[i].cfg->card.name[0];
+        if (col < 0) col = 0;
+        if (col > TRACK_COLS - 4) col = TRACK_COLS - 4;
+        for (c = 0; c < TRACK_COLS; c++) {
+            track_canvas[i][c] = '.';
+        }
+        track_canvas[i][TRACK_COLS] = '\0';
+        track_canvas[i][col] = '[';
+        track_canvas[i][col + 1] = tag;
+        track_canvas[i][col + 2] = ']';
+        track_canvas[i][col + 3] = runners[i].in_spurt ? '>' : '-';
+    }
+
+    hud_apply_palette(cfg);
+    if (keyframe_idx == 0 && cfg->palette != PAL_PLAIN) {
+        printf("\033[2J\033[H");
+    } else if (cfg->palette != PAL_PLAIN && cfg->playback == PLAY_ANIMATED) {
+        printf("\033[H");
+    }
+
+    hud_print_box_line(cfg, 'T', 82);
+    printf("  %s %-38.38s %4dm %-4s | SIM:%5.1fs | %-10s %s\n",
+           vb, course->name, course->distance_m, surface_name(course->surface),
+           sim_time, phase_names[runners[leader_idx].phase], vb);
+    hud_print_box_line(cfg, 'M', 82);
+
+    for (i = 0; i < n_runners; i++) {
+        const char *flag = runners[i].finished ? "FIN" :
+                           (runners[i].is_rushed ? "RSH" :
+                           (runners[i].in_duel ? "DUL" :
+                           (runners[i].in_spurt ? "SPT" : style_name(runners[i].cfg->style))));
+        printf("  %s L%d %c |%s| %4.0fm %4.1fm/s %-5.5s %s\n",
+               vb, i + 1, runners[i].cfg->is_player ? '*' : ' ',
+               track_canvas[i], runners[i].dist_m, runners[i].actual_spd, flag, vb);
+    }
+
+    hud_print_box_line(cfg, 'M', 82);
+    build_hp_bar((runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0,
+                 hp_bar, 10, cfg->ascii_mode || cfg->palette == PAL_PLAIN);
+    printf("  %s YOU: %-16.16s | HP:[%s] %3.0f%% | MC Win:%5.1f%% Top3:%5.1f%%   %s\n",
+           vb, runners[0].cfg->card.name, hp_bar,
+           (runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0,
+           forecast ? forecast->win_prob[0] : 0.0,
+           forecast ? forecast->top3_prob[0] : 0.0, vb);
+    printf("  %s LOG: %-74.74s %s\n", vb,
+           (event_line != NULL && event_line[0] != '\0') ? event_line : "Nominal stride telemetry.", vb);
+    hud_print_box_line(cfg, 'B', 82);
+    hud_reset_color(cfg);
+    fflush(stdout);
+
+    if (cfg->playback == PLAY_ANIMATED) {
+        uma_sleep_ms(140);
+    } else if (cfg->playback == PLAY_STEP) {
+        char tmp[16];
+        printf("  [Step] Press Enter for next telemetry frame...");
+        read_line(tmp, (int)sizeof(tmp));
+    }
+}
+
+void hud_render_race_results(const HudConfig *cfg, const RaceResult *res,
+                             const MonteCarloForecast *forecast) {
+    const CourseSpec *course = &G1_COURSES[res->course_idx];
+    const char *vb = vbar(cfg);
+    double lead_time = res->display_times[res->order[0]];
+    int i;
+
+    hud_apply_palette(cfg);
+    hud_print_box_line(cfg, 'T', 82);
+    printf("  %s OFFICIAL PHOTO FINISH // %-32.32s (%dm %-4s, %-5s) %s\n",
+           vb, course->name, course->distance_m, surface_name(course->surface),
+           ground_name(res->ground), vb);
+    hud_print_box_line(cfg, 'M', 82);
+    printf("  %s Pos | Runner                 | Style | DispTime | Margin  | EndHP | MC Win%%  %s\n", vb, vb);
+    for (i = 0; i < res->n_runners; i++) {
+        int idx = res->order[i];
+        char tbuf[16];
+        char mbuf[16];
+        format_race_time(res->display_times[idx], tbuf, (int)sizeof(tbuf));
+        format_margin(lead_time, res->display_times[idx], mbuf, (int)sizeof(mbuf));
+        printf("  %s %2d  | %c %-20.20s | %-5.5s |  %-7s | %-7s | %4.0f%% | %5.1f%%   %s\n",
+               vb, i + 1,
+               res->configs[idx].is_player ? '*' : ' ',
+               res->configs[idx].card.name,
+               style_name(res->configs[idx].style),
+               tbuf, mbuf, res->end_hp_pct[idx],
+               forecast ? forecast->win_prob[idx] : 0.0, vb);
+    }
+    hud_print_box_line(cfg, 'B', 82);
+    hud_reset_color(cfg);
+}
+
+void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
+    const char *vb = vbar(cfg);
+    char en_bar[48];
+    int f, s;
+
+    build_hp_bar((double)cs->energy, en_bar, 10, cfg->ascii_mode || cfg->palette == PAL_PLAIN);
+    hud_apply_palette(cfg);
+    hud_print_box_line(cfg, 'T', 82);
+    printf("  %s URA CAREER [%2d/%2d] | %-20.20s %-24.24s | G1:%2d %s\n",
+           vb, cs->turn, cs->max_turns, cs->trainee.name, cs->trainee.title, cs->g1_wins, vb);
+    printf("  %s SPD:%4d STA:%4d PWR:%4d GUT:%4d WIT:%4d | SP:%4d | MOOD: %-6s       %s\n",
+           vb, cs->stats.spd, cs->stats.sta, cs->stats.pwr, cs->stats.gut, cs->stats.wit,
+           cs->skill_pts, mood_name(cs->mood), vb);
+    printf("  %s ENERGY:[%s] %3d/100%s                                        %s\n",
+           vb, en_bar, cs->energy, cs->night_owl ? " [NIGHT OWL]" : "            ", vb);
+    hud_print_box_line(cfg, 'M', 82);
+    printf("  %s 2D SUPPORT MATRIX (Facility x 6 Support Cards)                            %s\n", vb, vb);
+    for (f = 0; f < 5; f++) {
+        int card_cnt = 0;
+        int rainbow = 0;
+        char slots[48];
+        int pos = 0;
+        slots[0] = '\0';
+        for (s = 0; s < SUPPORT_CARD_COUNT; s++) {
+            if (cs->support_grid[f][s] > 0) {
+                int is_rb = (cs->deck[s].specialty_stat == f && cs->deck[s].bond >= 80);
+                card_cnt++;
+                if (is_rb) rainbow = 1;
+                pos += snprintf(slots + pos, sizeof(slots) - (size_t)pos, "%sC%d%s ",
+                                is_rb ? "*" : "", s + 1, is_rb ? "*" : "");
+            }
+        }
+        printf("  %s [%d] %-3s Lv.%d (%d cards) %-9s | %-38.38s %s\n",
+               vb, f + 1, stat_name(f), cs->facility_lv[f], card_cnt,
+               rainbow ? "[RAINBOW]" : "         ",
+               slots[0] ? slots : "(empty)", vb);
+    }
+    hud_print_box_line(cfg, 'B', 82);
+    hud_reset_color(cfg);
+}
