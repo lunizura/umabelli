@@ -6,3 +6,6 @@ umabelli_telemetry.csv
 umabelli_report.txt
 umabelli_hof.txt
 test_zip_tmp/
+report/
+*.docx
+*.pdf
