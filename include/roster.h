@@ -10,8 +10,8 @@ extern const SupportCard PRESET_SUPPORTS[SUPPORT_CARD_COUNT];
 
 int roster_find_index_by_id(int id);
 const UmaCard *roster_find_by_id(int id);
+const BuyableSkill *find_buyable_skill_by_id(int id);
 RunningStyle roster_best_style(const UmaCard *card);
-DistanceType roster_best_distance(const UmaCard *card);
 char roster_distance_aptitude(const UmaCard *card, DistanceType dist);
 char roster_style_aptitude(const UmaCard *card, RunningStyle style);
 const char *style_name(RunningStyle style);
@@ -22,6 +22,7 @@ const char *stat_name(int idx);
 int aptitude_rank_value(char grade);
 
 int roster_browse_and_pick(const UmaCard *custom_uma, int has_custom, UmaCard *out_picked);
-void roster_create_custom_uma(UmaCard *out_custom);
+void roster_create_custom_uma(UmaCard *out_custom, char *name_buf, int name_sz,
+                              char *title_buf, int title_sz);
 
 #endif

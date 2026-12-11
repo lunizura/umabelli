@@ -46,7 +46,7 @@ int hof_load_from_file(VeteranNode **head, int *next_uid, const char *path) {
                         &v.blue_spark_stat, &v.blue_spark_stars,
                         &v.parent1_uid, &v.parent2_uid);
         if (parsed == 15) {
-            hof_insert(head, &v);
+            hof_append(head, &v);
             if (v.uid >= *next_uid) {
                 *next_uid = v.uid + 1;
             }
@@ -98,10 +98,11 @@ int telemetry_export_report_txt(const RaceResult *res, const char *txt_path) {
         int idx = res->order[i];
         char tbuf[16];
         char mbuf[16];
+        const char *rname = res->runner_names[idx][0] ? res->runner_names[idx] : res->configs[idx].card.name;
         format_race_time(res->display_times[idx], tbuf, (int)sizeof(tbuf));
         format_margin(lead_time, res->display_times[idx], mbuf, (int)sizeof(mbuf));
         fprintf(fp, "%d. %-22s | Style: %-5s | Time: %s | Margin: %-7s | EndHP: %.1f%%\n",
-                i + 1, res->configs[idx].card.name, style_name(res->configs[idx].style),
+                i + 1, rname, style_name(res->configs[idx].style),
                 tbuf, mbuf, res->end_hp_pct[idx]);
     }
     fprintf(fp, "\nKey Events:\n");

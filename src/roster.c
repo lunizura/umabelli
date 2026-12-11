@@ -465,6 +465,16 @@ const UmaCard *roster_find_by_id(int id) {
     return (idx >= 0) ? &GLOBAL_ROSTER[idx] : NULL;
 }
 
+const BuyableSkill *find_buyable_skill_by_id(int id) {
+    int i;
+    for (i = 0; i < BUYABLE_SKILL_COUNT; i++) {
+        if (BUYABLE_SKILLS[i].id == id) {
+            return &BUYABLE_SKILLS[i];
+        }
+    }
+    return NULL;
+}
+
 char roster_distance_aptitude(const UmaCard *card, DistanceType dist) {
     switch (dist) {
         case DIST_SPRINT: return card->apt.sprint;
@@ -500,23 +510,6 @@ RunningStyle roster_best_style(const UmaCard *card) {
         }
     }
     return (RunningStyle)best;
-}
-
-DistanceType roster_best_distance(const UmaCard *card) {
-    char grades[4];
-    int best = 2;
-    int i;
-    grades[0] = card->apt.sprint;
-    grades[1] = card->apt.mile;
-    grades[2] = card->apt.medium;
-    grades[3] = card->apt.long_dist;
-    best = 0;
-    for (i = 1; i < 4; i++) {
-        if (aptitude_rank_value(grades[i]) > aptitude_rank_value(grades[best])) {
-            best = i;
-        }
-    }
-    return (DistanceType)best;
 }
 
 const char *style_name(RunningStyle style) {
@@ -709,12 +702,15 @@ int roster_browse_and_pick(const UmaCard *custom_uma, int has_custom, UmaCard *o
     } while (1);
 }
 
+/* Guard against EOF so closed stdin does not trap the aptitude prompt in an endless loop. */
 static char read_grade_char(const char *prompt) {
     char buf[16];
     char c;
     do {
         printf("%s", prompt);
-        read_line(buf, (int)sizeof(buf));
+        if (!read_line(buf, (int)sizeof(buf))) {
+            return 'A';
+        }
         c = buf[0];
         if (c >= 'a' && c <= 'z') {
             c = (char)(c - 'a' + 'A');
@@ -726,15 +722,14 @@ static char read_grade_char(const char *prompt) {
     } while (1);
 }
 
-void roster_create_custom_uma(UmaCard *out_custom) {
-    static char custom_name[48];
-    static char custom_title[48];
+void roster_create_custom_uma(UmaCard *out_custom, char *name_buf, int name_sz,
+                              char *title_buf, int title_sz) {
     int spd, sta, pwr, gut, wit;
     int style_pick;
 
     printf("\n  === CUSTOM UMA CREATOR (450 Total Base Stat Budget) ===\n");
-    read_nonempty_string("  Name: ", custom_name, (int)sizeof(custom_name));
-    read_nonempty_string("  Epithet/Title (e.g. [Shadow Sprinter]): ", custom_title, (int)sizeof(custom_title));
+    read_nonempty_string("  Name: ", name_buf, name_sz);
+    read_nonempty_string("  Epithet/Title (e.g. [Shadow Sprinter]): ", title_buf, title_sz);
 
     do {
         printf("  Allocate 450 total base stats (50..130 each):\n");
@@ -752,8 +747,8 @@ void roster_create_custom_uma(UmaCard *out_custom) {
     } while (1);
 
     out_custom->id = 999901;
-    out_custom->name = custom_name;
-    out_custom->title = custom_title;
+    out_custom->name = name_buf;
+    out_custom->title = title_buf;
     out_custom->rarity = 3;
     out_custom->base.spd = spd;
     out_custom->base.sta = sta;

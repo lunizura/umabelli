@@ -73,12 +73,13 @@ static const char *vbar(const HudConfig *cfg) {
 void hud_print_banner(const HudConfig *cfg, const char *subtitle) {
     const char *vb = vbar(cfg);
     hud_apply_palette(cfg);
-    hud_print_box_line(cfg, 'T', 78);
-    printf("  %s %s[URA]%s UMABELLI // TRACEN COGITATOR (GLOBAL 2ND ANNI ENGINE)               %s\n",
+    hud_print_box_line(cfg, 'T', 80);
+    printf("  %s %s[URA]%s %-68.68s %s\n",
            vb, accent_ansi(cfg->palette),
-           (cfg->palette == PAL_PLAIN ? "" : palette_ansi(cfg->palette)), vb);
+           (cfg->palette == PAL_PLAIN ? "" : palette_ansi(cfg->palette)),
+           "UMABELLI // TRACEN COGITATOR (GLOBAL 2ND ANNI ENGINE)", vb);
     printf("  %s %-74.74s %s\n", vb, subtitle, vb);
-    hud_print_box_line(cfg, 'B', 78);
+    hud_print_box_line(cfg, 'B', 80);
     hud_reset_color(cfg);
 }
 
@@ -149,33 +150,33 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
         printf("\033[H");
     }
 
-    hud_print_box_line(cfg, 'T', 82);
-    printf("  %s %-38.38s %4dm %-4s | SIM:%5.1fs | %-10s %s\n",
+    hud_print_box_line(cfg, 'T', 84);
+    printf("  %s %-41.41s %4dm %-4s | SIM:%5.1fs | %-10.10s %s\n",
            vb, course->name, course->distance_m, surface_name(course->surface),
            sim_time, phase_names[runners[leader_idx].phase], vb);
-    hud_print_box_line(cfg, 'M', 82);
+    hud_print_box_line(cfg, 'M', 84);
 
     for (i = 0; i < n_runners; i++) {
         const char *flag = runners[i].finished ? "FIN" :
                            (runners[i].is_rushed ? "RSH" :
                            (runners[i].in_duel ? "DUL" :
                            (runners[i].in_spurt ? "SPT" : style_name(runners[i].cfg->style))));
-        printf("  %s L%d %c |%s| %4.0fm %4.1fm/s %-5.5s %s\n",
+        printf("  %s L%d %c |%s| %4.0fm %4.1fm/s %-5.5s  %s\n",
                vb, i + 1, runners[i].cfg->is_player ? '*' : ' ',
                track_canvas[i], runners[i].dist_m, runners[i].actual_spd, flag, vb);
     }
 
-    hud_print_box_line(cfg, 'M', 82);
+    hud_print_box_line(cfg, 'M', 84);
     build_hp_bar((runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0,
                  hp_bar, 10, cfg->ascii_mode || cfg->palette == PAL_PLAIN);
-    printf("  %s YOU: %-16.16s | HP:[%s] %3.0f%% | MC Win:%5.1f%% Top3:%5.1f%%   %s\n",
+    printf("  %s YOU: %-16.16s | HP:[%s] %3.0f%% | MC Win:%5.1f%% Top3:%5.1f%%       %s\n",
            vb, runners[0].cfg->card.name, hp_bar,
            (runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0,
            forecast ? forecast->win_prob[0] : 0.0,
            forecast ? forecast->top3_prob[0] : 0.0, vb);
-    printf("  %s LOG: %-74.74s %s\n", vb,
+    printf("  %s LOG: %-73.73s %s\n", vb,
            (event_line != NULL && event_line[0] != '\0') ? event_line : "Nominal stride telemetry.", vb);
-    hud_print_box_line(cfg, 'B', 82);
+    hud_print_box_line(cfg, 'B', 84);
     hud_reset_color(cfg);
     fflush(stdout);
 
@@ -196,27 +197,30 @@ void hud_render_race_results(const HudConfig *cfg, const RaceResult *res,
     int i;
 
     hud_apply_palette(cfg);
-    hud_print_box_line(cfg, 'T', 82);
-    printf("  %s OFFICIAL PHOTO FINISH // %-32.32s (%dm %-4s, %-5s) %s\n",
+    hud_print_box_line(cfg, 'T', 84);
+    printf("  %s OFFICIAL PHOTO FINISH // %-33.33s (%dm %-4s, %-5s) %s\n",
            vb, course->name, course->distance_m, surface_name(course->surface),
            ground_name(res->ground), vb);
-    hud_print_box_line(cfg, 'M', 82);
-    printf("  %s Pos | Runner                 | Style | DispTime | Margin  | EndHP | MC Win%%  %s\n", vb, vb);
+    hud_print_box_line(cfg, 'M', 84);
+    printf("  %s %-78.78s %s\n", vb,
+           "Pos | Runner                 | Style | DispTime | Margin  | EndHP | MC Win%", vb);
     for (i = 0; i < res->n_runners; i++) {
         int idx = res->order[i];
         char tbuf[16];
         char mbuf[16];
+        char row[96];
         format_race_time(res->display_times[idx], tbuf, (int)sizeof(tbuf));
         format_margin(lead_time, res->display_times[idx], mbuf, (int)sizeof(mbuf));
-        printf("  %s %2d  | %c %-20.20s | %-5.5s |  %-7s | %-7s | %4.0f%% | %5.1f%%   %s\n",
-               vb, i + 1,
-               res->configs[idx].is_player ? '*' : ' ',
-               res->configs[idx].card.name,
-               style_name(res->configs[idx].style),
-               tbuf, mbuf, res->end_hp_pct[idx],
-               forecast ? forecast->win_prob[idx] : 0.0, vb);
+        snprintf(row, sizeof(row), "%2d  | %c %-20.20s | %-5.5s |  %-7s | %-7s | %4.0f%% | %5.1f%%",
+                 i + 1,
+                 res->configs[idx].is_player ? '*' : ' ',
+                 res->configs[idx].card.name,
+                 style_name(res->configs[idx].style),
+                 tbuf, mbuf, res->end_hp_pct[idx],
+                 forecast ? forecast->win_prob[idx] : 0.0);
+        printf("  %s %-78.78s %s\n", vb, row, vb);
     }
-    hud_print_box_line(cfg, 'B', 82);
+    hud_print_box_line(cfg, 'B', 84);
     hud_reset_color(cfg);
 }
 
@@ -227,21 +231,27 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
 
     build_hp_bar((double)cs->energy, en_bar, 10, cfg->ascii_mode || cfg->palette == PAL_PLAIN);
     hud_apply_palette(cfg);
-    hud_print_box_line(cfg, 'T', 82);
-    printf("  %s URA CAREER [%2d/%2d] | %-20.20s %-24.24s | G1:%2d     %s\n",
-           vb, cs->turn, cs->max_turns, cs->trainee.name, cs->trainee.title, cs->g1_wins, vb);
-    printf("  %s SPD:%4d STA:%4d PWR:%4d GUT:%4d WIT:%4d | SP:%4d | MOOD: %-6s           %s\n",
-           vb, cs->stats.spd, cs->stats.sta, cs->stats.pwr, cs->stats.gut, cs->stats.wit,
-           cs->skill_pts, mood_name(cs->mood), vb);
-    printf("  %s ENERGY:[%s] %3d/100%s                                       %s\n",
-           vb, en_bar, cs->energy, cs->night_owl ? " [NIGHT OWL]" : "            ", vb);
-    hud_print_box_line(cfg, 'M', 82);
-    printf("  %s 2D SUPPORT MATRIX (Facility x 6 Support Cards)                                %s\n", vb, vb);
+    hud_print_box_line(cfg, 'T', 84);
+    {
+        char linebuf[96];
+        snprintf(linebuf, sizeof(linebuf), "URA CAREER [%2d/%2d] | %-20.20s %-24.24s | G1:%2d",
+                 cs->turn, cs->max_turns, cs->trainee.name, cs->trainee.title, cs->g1_wins);
+        printf("  %s %-78.78s %s\n", vb, linebuf, vb);
+        snprintf(linebuf, sizeof(linebuf), "SPD:%4d STA:%4d PWR:%4d GUT:%4d WIT:%4d | SP:%4d | MOOD: %-6s",
+                 cs->stats.spd, cs->stats.sta, cs->stats.pwr, cs->stats.gut, cs->stats.wit,
+                 cs->skill_pts, mood_name(cs->mood));
+        printf("  %s %-78.78s %s\n", vb, linebuf, vb);
+    }
+    printf("  %s ENERGY:[%s] %3d/100%-12.12s                                        %s\n",
+           vb, en_bar, cs->energy, cs->night_owl ? " [NIGHT OWL]" : "", vb);
+    hud_print_box_line(cfg, 'M', 84);
+    printf("  %s %-78.78s %s\n", vb, "2D SUPPORT MATRIX (Facility x 6 Support Cards)", vb);
     for (f = 0; f < 5; f++) {
         int card_cnt = 0;
         int rainbow = 0;
         char slots[48];
         int pos = 0;
+        char row[96];
         slots[0] = '\0';
         for (s = 0; s < SUPPORT_CARD_COUNT; s++) {
             if (cs->support_grid[f][s] > 0) {
@@ -252,11 +262,12 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
                                 is_rb ? "*" : "", s + 1, is_rb ? "*" : "");
             }
         }
-        printf("  %s [%d] %-3s Lv.%d (%d cards) %-9s | %-38.38s %s\n",
-               vb, f + 1, stat_name(f), cs->facility_lv[f], card_cnt,
-               rainbow ? "[RAINBOW]" : "         ",
-               slots[0] ? slots : "(empty)", vb);
+        snprintf(row, sizeof(row), "[%d] %-3s Lv.%d (%d cards) %-9s | %-36.36s",
+                 f + 1, stat_name(f), cs->facility_lv[f], card_cnt,
+                 rainbow ? "[RAINBOW]" : "",
+                 slots[0] ? slots : "(empty)");
+        printf("  %s %-78.78s %s\n", vb, row, vb);
     }
-    hud_print_box_line(cfg, 'B', 82);
+    hud_print_box_line(cfg, 'B', 84);
     hud_reset_color(cfg);
 }

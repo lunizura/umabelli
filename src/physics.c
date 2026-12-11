@@ -218,12 +218,30 @@ static void init_runner(RacerState *r, const RacerConfig *cfg, const CourseSpec 
     }
     r->base_wit_raw = base_st[4];
 
-    /* Green passives and Focus/Concentration/Self-Control resolve at gate init with 100% rate. */
+    /* Green passives evaluate real course, ground, and running-style conditions at gate init. */
     for (i = 0; i < cfg->skill_count; i++) {
         const BuyableSkill *sk = &cfg->skills[i];
         if (sk->is_green) {
-            r->skill_eligible[i] = 1;
-            r->skill_fired[i] = 1;
+            int cond_ok = 1;
+            if (sk->id == 18) {
+                cond_ok = (cfg->style == STYLE_FRONT || cfg->style == STYLE_RUNAWAY);
+            } else if (sk->id == 19) {
+                cond_ok = (ground == GROUND_FIRM);
+            } else if (sk->id == 20) {
+                cond_ok = ((course->distance_m % 400) == 0);
+            } else if (sk->id == 21) {
+                cond_ok = str_contains_ci(course->name, "Tokyo");
+            } else if (sk->id == 22) {
+                cond_ok = str_contains_ci(course->name, "Nakayama");
+            } else if (sk->id == 23) {
+                cond_ok = (!str_contains_ci(course->name, "Tokyo") &&
+                           !str_contains_ci(course->name, "Chukyo"));
+            }
+            r->skill_eligible[i] = cond_ok;
+            r->skill_fired[i] = cond_ok;
+            if (!cond_ok) {
+                continue;
+            }
             if (sk->id == 9 || sk->id == 10) {
                 delay_mult *= sk->value;
             } else if (sk->id == 11) {
@@ -257,8 +275,8 @@ static void init_runner(RacerState *r, const RacerConfig *cfg, const CourseSpec 
 
     r->max_hp = 0.8 * strat_hp_coef(cfg->style) * r->adj_sta + (double)course->distance_m;
     r->hp = r->max_hp;
-    r->cur_spd = 3.0;
-    r->actual_spd = 3.0;
+    r->cur_spd = START_SPEED_MS;
+    r->actual_spd = START_SPEED_MS;
     r->start_dash = 1;
     r->start_delay = uma_rand_range(0.0, 0.1) * delay_mult;
     r->pk_coef = 1.0;
@@ -314,7 +332,7 @@ static void push_event_feed(RaceResult *res, char *latest_line, int latest_sz, c
         strncpy(latest_line, msg, (size_t)(latest_sz - 1));
         latest_line[latest_sz - 1] = '\0';
     }
-    if (res != NULL && res->event_feed_count < 8) {
+    if (res != NULL && res->event_feed_count < MAX_EVENT_FEED) {
         strncpy(res->event_feed[res->event_feed_count], msg, 79);
         res->event_feed[res->event_feed_count][79] = '\0';
         res->event_feed_count++;
@@ -461,7 +479,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
             int sec;
             double slope;
             double slope_mod = 0.0;
-            double base_accel = 0.0006;
+            double base_accel = BASE_ACCEL_FLAT;
             double min_speed;
             double base_tgt;
             double status_hp_mod = 1.0;
@@ -663,11 +681,11 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 r->in_duel = 0;
             }
 
-            /* Slope physics */
+            /* Uphills reduce base acceleration and apply a Power-scaled speed penalty. */
             slope = course_slope_at(course, r->dist_m);
             if (slope > 1.0) {
                 slope_mod = -(slope * 200.0 / r->adj_pwr);
-                base_accel = 0.0004;
+                base_accel = BASE_ACCEL_UPHILL;
                 r->in_downhill = 0;
             } else if (slope < -1.0) {
                 r->downhill_check_cd -= eff_dt;
@@ -703,7 +721,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
             if (r->hp <= 0.0) {
                 r->target_spd = min_speed;
             }
-            r->target_spd = uma_clamp(r->target_spd, min_speed, 30.0);
+            r->target_spd = uma_clamp(r->target_spd, min_speed, MAX_SPEED_MS);
 
             if (r->start_dash && r->cur_spd >= 0.85 * base_speed) {
                 r->cur_spd = 0.85 * base_speed;
@@ -714,7 +732,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 accel_val = base_accel * uma_sqrt(500.0 * r->adj_pwr) *
                             strat_accel_coef(r->cfg->style, r->phase) *
                             surface_accel_mod(s_grade) * dist_accel_mod(d_grade) +
-                            r->active_accel_mod + (r->start_dash ? 24.0 : 0.0);
+                            r->active_accel_mod + (r->start_dash ? START_DASH_ACCEL : 0.0);
                 if (r->charge_accel_rem > 0.0) {
                     accel_val += r->charge_accel_val;
                     r->charge_accel_rem -= eff_dt;
@@ -753,7 +771,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 r->hp = 0.0;
             }
 
-            r->actual_spd = uma_clamp(r->cur_spd + r->active_cur_spd_mod, 1.0, 30.0);
+            r->actual_spd = uma_clamp(r->cur_spd + r->active_cur_spd_mod, 1.0, MAX_SPEED_MS);
             r->dist_m += r->actual_spd * eff_dt;
 
             if (r->dist_m >= (double)course->distance_m) {
@@ -762,7 +780,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 r->dist_m = (double)course->distance_m;
                 r->finished = 1;
                 r->finish_time = sim_time + eff_dt - frac;
-                r->disp_time = r->finish_time * 1.18;
+                r->disp_time = r->finish_time * DISPLAY_TIME_SCALE;
             }
         }
 
@@ -775,6 +793,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
             smp->hp_pct = (runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0;
             strncpy(smp->event_note, runners[0].last_event, sizeof(smp->event_note) - 1);
             smp->event_note[sizeof(smp->event_note) - 1] = '\0';
+            runners[0].last_event[0] = '\0';
         }
 
         if (hook != NULL && (tick % 18 == 0 || all_finished)) {
@@ -789,9 +808,11 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
         for (i = 0; i < n_runners; i++) {
             if (!runners[i].finished) {
                 runners[i].finish_time = sim_time + ((double)course->distance_m - runners[i].dist_m) / 15.0;
-                runners[i].disp_time = runners[i].finish_time * 1.18;
+                runners[i].disp_time = runners[i].finish_time * DISPLAY_TIME_SCALE;
             }
             out_result->configs[i] = configs[i];
+            strncpy(out_result->runner_names[i], configs[i].card.name, 47);
+            out_result->runner_names[i][47] = '\0';
             out_result->actual_times[i] = runners[i].finish_time;
             out_result->display_times[i] = runners[i].disp_time;
             out_result->end_hp_pct[i] = (runners[i].max_hp > 0.0)

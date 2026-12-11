@@ -13,7 +13,7 @@ void history_free(TurnSnapshotNode **head, TurnSnapshotNode **cur);
 
 /* Doubly Linked List #2: Equipped Skill Deck */
 int skill_deck_insert(SkillNode **head, SkillNode **tail, const BuyableSkill *skill);
-int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name);
+int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name, int *out_refund_sp);
 SkillNode *skill_deck_search(SkillNode *head, const char *query);
 void skill_deck_display(const SkillNode *head, const SkillNode *tail, int reverse);
 int skill_deck_count(const SkillNode *head);
@@ -31,6 +31,7 @@ void calendar_free(CalendarNode **tail, CalendarNode **cur);
 
 /* Single Linked List: Persistent Hall of Fame Veterans */
 int hof_insert(VeteranNode **head, const VeteranNode *v);
+int hof_append(VeteranNode **head, const VeteranNode *v);
 int hof_delete_by_uid(VeteranNode **head, int uid);
 VeteranNode *hof_search_by_name(VeteranNode *head, const char *query);
 const VeteranNode *hof_find_by_uid(const VeteranNode *head, int uid);

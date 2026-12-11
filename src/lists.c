@@ -119,24 +119,33 @@ int skill_deck_insert(SkillNode **head, SkillNode **tail, const BuyableSkill *sk
     return 1;
 }
 
-int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name) {
-    SkillNode *p = *head;
-    while (p != NULL) {
-        if (str_contains_ci(p->skill.name, name)) {
-            if (p->prev != NULL) {
-                p->prev->next = p->next;
-            } else {
-                *head = p->next;
+/* Prefer exact case-insensitive match before substring fallback to avoid accidental deletes. */
+int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name, int *out_refund_sp) {
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        SkillNode *p = *head;
+        while (p != NULL) {
+            int hit = (pass == 0) ? str_equals_ci(p->skill.name, name)
+                                  : str_contains_ci(p->skill.name, name);
+            if (hit) {
+                if (out_refund_sp != NULL) {
+                    *out_refund_sp = p->skill.cost_sp;
+                }
+                if (p->prev != NULL) {
+                    p->prev->next = p->next;
+                } else {
+                    *head = p->next;
+                }
+                if (p->next != NULL) {
+                    p->next->prev = p->prev;
+                } else {
+                    *tail = p->prev;
+                }
+                uma_free(p);
+                return 1;
             }
-            if (p->next != NULL) {
-                p->next->prev = p->prev;
-            } else {
-                *tail = p->prev;
-            }
-            uma_free(p);
-            return 1;
+            p = p->next;
         }
-        p = p->next;
     }
     return 0;
 }
@@ -245,37 +254,42 @@ static const char *cal_node_title(const CalendarNode *n) {
 }
 
 int calendar_delete_by_name(CalendarNode **tail, CalendarNode **cur, const char *query) {
-    CalendarNode *prev;
-    CalendarNode *p;
     CalendarNode *head;
+    int pass;
 
     if (*tail == NULL) {
         return 0;
     }
     head = (*tail)->next;
-    prev = *tail;
-    p = head;
 
-    do {
-        if (str_contains_ci(cal_node_title(p), query) || str_contains_ci(p->season_label, query)) {
-            if (p == p->next) {
-                *tail = NULL;
-                *cur = NULL;
-            } else {
-                prev->next = p->next;
-                if (p == *tail) {
-                    *tail = prev;
+    for (pass = 0; pass < 2; pass++) {
+        CalendarNode *prev = *tail;
+        CalendarNode *p = head;
+        do {
+            const char *title = cal_node_title(p);
+            int hit = (pass == 0)
+                      ? (str_equals_ci(title, query) || str_equals_ci(p->season_label, query))
+                      : (str_contains_ci(title, query) || str_contains_ci(p->season_label, query));
+            if (hit) {
+                if (p == p->next) {
+                    *tail = NULL;
+                    *cur = NULL;
+                } else {
+                    prev->next = p->next;
+                    if (p == *tail) {
+                        *tail = prev;
+                    }
+                    if (p == *cur) {
+                        *cur = p->next;
+                    }
                 }
-                if (p == *cur) {
-                    *cur = p->next;
-                }
+                uma_free(p);
+                return 1;
             }
-            uma_free(p);
-            return 1;
-        }
-        prev = p;
-        p = p->next;
-    } while (p != head);
+            prev = p;
+            p = p->next;
+        } while (p != head);
+    }
 
     return 0;
 }
@@ -351,6 +365,27 @@ int hof_insert(VeteranNode **head, const VeteranNode *v) {
     *node = *v;
     node->next = *head;
     *head = node;
+    return 1;
+}
+
+/* Append preserves existing file sort order when reloading Hall of Fame from disk. */
+int hof_append(VeteranNode **head, const VeteranNode *v) {
+    VeteranNode *node = (VeteranNode *)uma_malloc(sizeof(VeteranNode));
+    VeteranNode *p;
+    if (node == NULL) {
+        return 0;
+    }
+    *node = *v;
+    node->next = NULL;
+    if (*head == NULL) {
+        *head = node;
+        return 1;
+    }
+    p = *head;
+    while (p->next != NULL) {
+        p = p->next;
+    }
+    p->next = node;
     return 1;
 }
 

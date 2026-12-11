@@ -20,13 +20,13 @@ int uma_rand_int(int lo, int hi);
 void uma_sleep_ms(int ms);
 
 void *uma_malloc(size_t bytes);
-void *uma_calloc(size_t count, size_t size);
 void uma_free(void *ptr);
 int uma_mem_live_count(void);
 
 int read_line(char *buf, int size);
 int read_int_range(const char *prompt, int lo, int hi);
 void read_nonempty_string(const char *prompt, char *out, int size);
+int str_equals_ci(const char *a, const char *b);
 int str_contains_ci(const char *haystack, const char *needle);
 void press_enter_to_continue(void);
 

@@ -150,6 +150,7 @@ int uma_rand_int(int lo, int hi) {
     return lo + (int)(uma_rand_u32() % span);
 }
 
+/* Busy-wait delay using standard clock() to stay strictly within ISO C11 headers. */
 void uma_sleep_ms(int ms) {
     clock_t start;
     double target;
@@ -162,16 +163,9 @@ void uma_sleep_ms(int ms) {
     }
 }
 
+/* Allocation counter wrapper verifies balanced malloc/free pairs across modules. */
 void *uma_malloc(size_t bytes) {
     void *p = malloc(bytes);
-    if (p != NULL) {
-        g_mem_allocs++;
-    }
-    return p;
-}
-
-void *uma_calloc(size_t count, size_t size) {
-    void *p = calloc(count, size);
     if (p != NULL) {
         g_mem_allocs++;
     }
@@ -269,6 +263,20 @@ void read_nonempty_string(const char *prompt, char *out, int size) {
         out[size - 1] = '\0';
         return;
     } while (1);
+}
+
+int str_equals_ci(const char *a, const char *b) {
+    int i = 0;
+    if (a == NULL || b == NULL) {
+        return 0;
+    }
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) {
+            return 0;
+        }
+        i++;
+    }
+    return a[i] == b[i];
 }
 
 int str_contains_ci(const char *haystack, const char *needle) {

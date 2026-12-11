@@ -156,7 +156,9 @@ static void menu_roster_and_custom(AppContext *app) {
                 press_enter_to_continue();
             }
         } else if (choice == 2) {
-            roster_create_custom_uma(&app->custom_uma);
+            roster_create_custom_uma(&app->custom_uma,
+                                     app->custom_name, (int)sizeof(app->custom_name),
+                                     app->custom_title, (int)sizeof(app->custom_title));
             app->has_custom_uma = 1;
         }
     } while (choice != 0);

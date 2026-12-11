@@ -17,10 +17,17 @@
 #define MAX_SLOPES 6
 #define MAX_EQUIPPED_SKILLS 12
 #define MAX_TICK_SAMPLES 160
+#define MAX_EVENT_FEED 32
 
 #define TRACK_COLS 48
 #define DT_SEC 0.0666
 #define BASHIN_M 2.5
+#define START_SPEED_MS 3.0
+#define MAX_SPEED_MS 30.0
+#define START_DASH_ACCEL 24.0
+#define BASE_ACCEL_FLAT 0.0006
+#define BASE_ACCEL_UPHILL 0.0004
+#define DISPLAY_TIME_SCALE 1.18
 #define STAT_SOFT_CAP 1200
 #define STAT_HARD_CAP 2000
 #define MAX_ENERGY 100
@@ -184,6 +191,15 @@ typedef struct TurnSnapshotNode {
     int skill_pts;
     int facility_lv[5];
     int facility_cnt[5];
+    int support_bonds[SUPPORT_CARD_COUNT];
+    int night_owl;
+    int g1_wins;
+    int insp1_done;
+    int insp2_done;
+    int last_rolled_turn;
+    int equipped_skill_ids[MAX_EQUIPPED_SKILLS];
+    int equipped_skill_count;
+    struct CalendarNode *cal_cur_ref;
     char action_desc[96];
     struct TurnSnapshotNode *prev;
     struct TurnSnapshotNode *next;
@@ -293,13 +309,14 @@ typedef struct {
     GroundCondition ground;
     int n_runners;
     RacerConfig configs[MAX_RUNNERS];
+    char runner_names[MAX_RUNNERS][48];
     double actual_times[MAX_RUNNERS];
     double display_times[MAX_RUNNERS];
     double end_hp_pct[MAX_RUNNERS];
     int order[MAX_RUNNERS];
     int sample_count;
     RaceTickSample samples[MAX_TICK_SAMPLES];
-    char event_feed[8][80];
+    char event_feed[MAX_EVENT_FEED][80];
     int event_feed_count;
 } RaceResult;
 
@@ -334,6 +351,9 @@ typedef struct {
     int parent2_uid;
     int night_owl;
     int g1_wins;
+    int last_rolled_turn;
+    int insp1_done;
+    int insp2_done;
     SkillNode *skills_head;
     SkillNode *skills_tail;
     TurnSnapshotNode *hist_head;
@@ -349,6 +369,8 @@ typedef struct {
     RaceResult last_race;
     int has_last_race;
     UmaCard custom_uma;
+    char custom_name[48];
+    char custom_title[48];
     int has_custom_uma;
 } AppContext;
 
@@ -370,13 +392,13 @@ int uma_rand_int(int lo, int hi);
 void uma_sleep_ms(int ms);
 
 void *uma_malloc(size_t bytes);
-void *uma_calloc(size_t count, size_t size);
 void uma_free(void *ptr);
 int uma_mem_live_count(void);
 
 int read_line(char *buf, int size);
 int read_int_range(const char *prompt, int lo, int hi);
 void read_nonempty_string(const char *prompt, char *out, int size);
+int str_equals_ci(const char *a, const char *b);
 int str_contains_ci(const char *haystack, const char *needle);
 void press_enter_to_continue(void);
 
@@ -388,8 +410,8 @@ extern const SupportCard PRESET_SUPPORTS[SUPPORT_CARD_COUNT];
 
 int roster_find_index_by_id(int id);
 const UmaCard *roster_find_by_id(int id);
+const BuyableSkill *find_buyable_skill_by_id(int id);
 RunningStyle roster_best_style(const UmaCard *card);
-DistanceType roster_best_distance(const UmaCard *card);
 char roster_distance_aptitude(const UmaCard *card, DistanceType dist);
 char roster_style_aptitude(const UmaCard *card, RunningStyle style);
 const char *style_name(RunningStyle style);
@@ -400,7 +422,8 @@ const char *stat_name(int idx);
 int aptitude_rank_value(char grade);
 
 int roster_browse_and_pick(const UmaCard *custom_uma, int has_custom, UmaCard *out_picked);
-void roster_create_custom_uma(UmaCard *out_custom);
+void roster_create_custom_uma(UmaCard *out_custom, char *name_buf, int name_sz,
+                              char *title_buf, int title_sz);
 
 /* Module declarations: include/lists.h */
 /* Doubly Linked List #1: Career Turn History (Undo / Redo) */
@@ -413,7 +436,7 @@ void history_free(TurnSnapshotNode **head, TurnSnapshotNode **cur);
 
 /* Doubly Linked List #2: Equipped Skill Deck */
 int skill_deck_insert(SkillNode **head, SkillNode **tail, const BuyableSkill *skill);
-int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name);
+int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name, int *out_refund_sp);
 SkillNode *skill_deck_search(SkillNode *head, const char *query);
 void skill_deck_display(const SkillNode *head, const SkillNode *tail, int reverse);
 int skill_deck_count(const SkillNode *head);
@@ -431,6 +454,7 @@ void calendar_free(CalendarNode **tail, CalendarNode **cur);
 
 /* Single Linked List: Persistent Hall of Fame Veterans */
 int hof_insert(VeteranNode **head, const VeteranNode *v);
+int hof_append(VeteranNode **head, const VeteranNode *v);
 int hof_delete_by_uid(VeteranNode **head, int uid);
 VeteranNode *hof_search_by_name(VeteranNode *head, const char *query);
 const VeteranNode *hof_find_by_uid(const VeteranNode *head, int uid);
@@ -641,6 +665,7 @@ int uma_rand_int(int lo, int hi) {
     return lo + (int)(uma_rand_u32() % span);
 }
 
+/* Busy-wait delay using standard clock() to stay strictly within ISO C11 headers. */
 void uma_sleep_ms(int ms) {
     clock_t start;
     double target;
@@ -653,16 +678,9 @@ void uma_sleep_ms(int ms) {
     }
 }
 
+/* Allocation counter wrapper verifies balanced malloc/free pairs across modules. */
 void *uma_malloc(size_t bytes) {
     void *p = malloc(bytes);
-    if (p != NULL) {
-        g_mem_allocs++;
-    }
-    return p;
-}
-
-void *uma_calloc(size_t count, size_t size) {
-    void *p = calloc(count, size);
     if (p != NULL) {
         g_mem_allocs++;
     }
@@ -760,6 +778,20 @@ void read_nonempty_string(const char *prompt, char *out, int size) {
         out[size - 1] = '\0';
         return;
     } while (1);
+}
+
+int str_equals_ci(const char *a, const char *b) {
+    int i = 0;
+    if (a == NULL || b == NULL) {
+        return 0;
+    }
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) {
+            return 0;
+        }
+        i++;
+    }
+    return a[i] == b[i];
 }
 
 int str_contains_ci(const char *haystack, const char *needle) {
@@ -1259,6 +1291,16 @@ const UmaCard *roster_find_by_id(int id) {
     return (idx >= 0) ? &GLOBAL_ROSTER[idx] : NULL;
 }
 
+const BuyableSkill *find_buyable_skill_by_id(int id) {
+    int i;
+    for (i = 0; i < BUYABLE_SKILL_COUNT; i++) {
+        if (BUYABLE_SKILLS[i].id == id) {
+            return &BUYABLE_SKILLS[i];
+        }
+    }
+    return NULL;
+}
+
 char roster_distance_aptitude(const UmaCard *card, DistanceType dist) {
     switch (dist) {
         case DIST_SPRINT: return card->apt.sprint;
@@ -1294,23 +1336,6 @@ RunningStyle roster_best_style(const UmaCard *card) {
         }
     }
     return (RunningStyle)best;
-}
-
-DistanceType roster_best_distance(const UmaCard *card) {
-    char grades[4];
-    int best = 2;
-    int i;
-    grades[0] = card->apt.sprint;
-    grades[1] = card->apt.mile;
-    grades[2] = card->apt.medium;
-    grades[3] = card->apt.long_dist;
-    best = 0;
-    for (i = 1; i < 4; i++) {
-        if (aptitude_rank_value(grades[i]) > aptitude_rank_value(grades[best])) {
-            best = i;
-        }
-    }
-    return (DistanceType)best;
 }
 
 const char *style_name(RunningStyle style) {
@@ -1503,12 +1528,15 @@ int roster_browse_and_pick(const UmaCard *custom_uma, int has_custom, UmaCard *o
     } while (1);
 }
 
+/* Guard against EOF so closed stdin does not trap the aptitude prompt in an endless loop. */
 static char read_grade_char(const char *prompt) {
     char buf[16];
     char c;
     do {
         printf("%s", prompt);
-        read_line(buf, (int)sizeof(buf));
+        if (!read_line(buf, (int)sizeof(buf))) {
+            return 'A';
+        }
         c = buf[0];
         if (c >= 'a' && c <= 'z') {
             c = (char)(c - 'a' + 'A');
@@ -1520,15 +1548,14 @@ static char read_grade_char(const char *prompt) {
     } while (1);
 }
 
-void roster_create_custom_uma(UmaCard *out_custom) {
-    static char custom_name[48];
-    static char custom_title[48];
+void roster_create_custom_uma(UmaCard *out_custom, char *name_buf, int name_sz,
+                              char *title_buf, int title_sz) {
     int spd, sta, pwr, gut, wit;
     int style_pick;
 
     printf("\n  === CUSTOM UMA CREATOR (450 Total Base Stat Budget) ===\n");
-    read_nonempty_string("  Name: ", custom_name, (int)sizeof(custom_name));
-    read_nonempty_string("  Epithet/Title (e.g. [Shadow Sprinter]): ", custom_title, (int)sizeof(custom_title));
+    read_nonempty_string("  Name: ", name_buf, name_sz);
+    read_nonempty_string("  Epithet/Title (e.g. [Shadow Sprinter]): ", title_buf, title_sz);
 
     do {
         printf("  Allocate 450 total base stats (50..130 each):\n");
@@ -1546,8 +1573,8 @@ void roster_create_custom_uma(UmaCard *out_custom) {
     } while (1);
 
     out_custom->id = 999901;
-    out_custom->name = custom_name;
-    out_custom->title = custom_title;
+    out_custom->name = name_buf;
+    out_custom->title = title_buf;
     out_custom->rarity = 3;
     out_custom->base.spd = spd;
     out_custom->base.sta = sta;
@@ -1705,24 +1732,33 @@ int skill_deck_insert(SkillNode **head, SkillNode **tail, const BuyableSkill *sk
     return 1;
 }
 
-int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name) {
-    SkillNode *p = *head;
-    while (p != NULL) {
-        if (str_contains_ci(p->skill.name, name)) {
-            if (p->prev != NULL) {
-                p->prev->next = p->next;
-            } else {
-                *head = p->next;
+/* Prefer exact case-insensitive match before substring fallback to avoid accidental deletes. */
+int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name, int *out_refund_sp) {
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        SkillNode *p = *head;
+        while (p != NULL) {
+            int hit = (pass == 0) ? str_equals_ci(p->skill.name, name)
+                                  : str_contains_ci(p->skill.name, name);
+            if (hit) {
+                if (out_refund_sp != NULL) {
+                    *out_refund_sp = p->skill.cost_sp;
+                }
+                if (p->prev != NULL) {
+                    p->prev->next = p->next;
+                } else {
+                    *head = p->next;
+                }
+                if (p->next != NULL) {
+                    p->next->prev = p->prev;
+                } else {
+                    *tail = p->prev;
+                }
+                uma_free(p);
+                return 1;
             }
-            if (p->next != NULL) {
-                p->next->prev = p->prev;
-            } else {
-                *tail = p->prev;
-            }
-            uma_free(p);
-            return 1;
+            p = p->next;
         }
-        p = p->next;
     }
     return 0;
 }
@@ -1831,37 +1867,42 @@ static const char *cal_node_title(const CalendarNode *n) {
 }
 
 int calendar_delete_by_name(CalendarNode **tail, CalendarNode **cur, const char *query) {
-    CalendarNode *prev;
-    CalendarNode *p;
     CalendarNode *head;
+    int pass;
 
     if (*tail == NULL) {
         return 0;
     }
     head = (*tail)->next;
-    prev = *tail;
-    p = head;
 
-    do {
-        if (str_contains_ci(cal_node_title(p), query) || str_contains_ci(p->season_label, query)) {
-            if (p == p->next) {
-                *tail = NULL;
-                *cur = NULL;
-            } else {
-                prev->next = p->next;
-                if (p == *tail) {
-                    *tail = prev;
+    for (pass = 0; pass < 2; pass++) {
+        CalendarNode *prev = *tail;
+        CalendarNode *p = head;
+        do {
+            const char *title = cal_node_title(p);
+            int hit = (pass == 0)
+                      ? (str_equals_ci(title, query) || str_equals_ci(p->season_label, query))
+                      : (str_contains_ci(title, query) || str_contains_ci(p->season_label, query));
+            if (hit) {
+                if (p == p->next) {
+                    *tail = NULL;
+                    *cur = NULL;
+                } else {
+                    prev->next = p->next;
+                    if (p == *tail) {
+                        *tail = prev;
+                    }
+                    if (p == *cur) {
+                        *cur = p->next;
+                    }
                 }
-                if (p == *cur) {
-                    *cur = p->next;
-                }
+                uma_free(p);
+                return 1;
             }
-            uma_free(p);
-            return 1;
-        }
-        prev = p;
-        p = p->next;
-    } while (p != head);
+            prev = p;
+            p = p->next;
+        } while (p != head);
+    }
 
     return 0;
 }
@@ -1937,6 +1978,27 @@ int hof_insert(VeteranNode **head, const VeteranNode *v) {
     *node = *v;
     node->next = *head;
     *head = node;
+    return 1;
+}
+
+/* Append preserves existing file sort order when reloading Hall of Fame from disk. */
+int hof_append(VeteranNode **head, const VeteranNode *v) {
+    VeteranNode *node = (VeteranNode *)uma_malloc(sizeof(VeteranNode));
+    VeteranNode *p;
+    if (node == NULL) {
+        return 0;
+    }
+    *node = *v;
+    node->next = NULL;
+    if (*head == NULL) {
+        *head = node;
+        return 1;
+    }
+    p = *head;
+    while (p->next != NULL) {
+        p = p->next;
+    }
+    p->next = node;
     return 1;
 }
 
@@ -2402,12 +2464,30 @@ static void init_runner(RacerState *r, const RacerConfig *cfg, const CourseSpec 
     }
     r->base_wit_raw = base_st[4];
 
-    /* Green passives and Focus/Concentration/Self-Control resolve at gate init with 100% rate. */
+    /* Green passives evaluate real course, ground, and running-style conditions at gate init. */
     for (i = 0; i < cfg->skill_count; i++) {
         const BuyableSkill *sk = &cfg->skills[i];
         if (sk->is_green) {
-            r->skill_eligible[i] = 1;
-            r->skill_fired[i] = 1;
+            int cond_ok = 1;
+            if (sk->id == 18) {
+                cond_ok = (cfg->style == STYLE_FRONT || cfg->style == STYLE_RUNAWAY);
+            } else if (sk->id == 19) {
+                cond_ok = (ground == GROUND_FIRM);
+            } else if (sk->id == 20) {
+                cond_ok = ((course->distance_m % 400) == 0);
+            } else if (sk->id == 21) {
+                cond_ok = str_contains_ci(course->name, "Tokyo");
+            } else if (sk->id == 22) {
+                cond_ok = str_contains_ci(course->name, "Nakayama");
+            } else if (sk->id == 23) {
+                cond_ok = (!str_contains_ci(course->name, "Tokyo") &&
+                           !str_contains_ci(course->name, "Chukyo"));
+            }
+            r->skill_eligible[i] = cond_ok;
+            r->skill_fired[i] = cond_ok;
+            if (!cond_ok) {
+                continue;
+            }
             if (sk->id == 9 || sk->id == 10) {
                 delay_mult *= sk->value;
             } else if (sk->id == 11) {
@@ -2441,8 +2521,8 @@ static void init_runner(RacerState *r, const RacerConfig *cfg, const CourseSpec 
 
     r->max_hp = 0.8 * strat_hp_coef(cfg->style) * r->adj_sta + (double)course->distance_m;
     r->hp = r->max_hp;
-    r->cur_spd = 3.0;
-    r->actual_spd = 3.0;
+    r->cur_spd = START_SPEED_MS;
+    r->actual_spd = START_SPEED_MS;
     r->start_dash = 1;
     r->start_delay = uma_rand_range(0.0, 0.1) * delay_mult;
     r->pk_coef = 1.0;
@@ -2498,7 +2578,7 @@ static void push_event_feed(RaceResult *res, char *latest_line, int latest_sz, c
         strncpy(latest_line, msg, (size_t)(latest_sz - 1));
         latest_line[latest_sz - 1] = '\0';
     }
-    if (res != NULL && res->event_feed_count < 8) {
+    if (res != NULL && res->event_feed_count < MAX_EVENT_FEED) {
         strncpy(res->event_feed[res->event_feed_count], msg, 79);
         res->event_feed[res->event_feed_count][79] = '\0';
         res->event_feed_count++;
@@ -2645,7 +2725,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
             int sec;
             double slope;
             double slope_mod = 0.0;
-            double base_accel = 0.0006;
+            double base_accel = BASE_ACCEL_FLAT;
             double min_speed;
             double base_tgt;
             double status_hp_mod = 1.0;
@@ -2847,11 +2927,11 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 r->in_duel = 0;
             }
 
-            /* Slope physics */
+            /* Uphills reduce base acceleration and apply a Power-scaled speed penalty. */
             slope = course_slope_at(course, r->dist_m);
             if (slope > 1.0) {
                 slope_mod = -(slope * 200.0 / r->adj_pwr);
-                base_accel = 0.0004;
+                base_accel = BASE_ACCEL_UPHILL;
                 r->in_downhill = 0;
             } else if (slope < -1.0) {
                 r->downhill_check_cd -= eff_dt;
@@ -2887,7 +2967,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
             if (r->hp <= 0.0) {
                 r->target_spd = min_speed;
             }
-            r->target_spd = uma_clamp(r->target_spd, min_speed, 30.0);
+            r->target_spd = uma_clamp(r->target_spd, min_speed, MAX_SPEED_MS);
 
             if (r->start_dash && r->cur_spd >= 0.85 * base_speed) {
                 r->cur_spd = 0.85 * base_speed;
@@ -2898,7 +2978,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 accel_val = base_accel * uma_sqrt(500.0 * r->adj_pwr) *
                             strat_accel_coef(r->cfg->style, r->phase) *
                             surface_accel_mod(s_grade) * dist_accel_mod(d_grade) +
-                            r->active_accel_mod + (r->start_dash ? 24.0 : 0.0);
+                            r->active_accel_mod + (r->start_dash ? START_DASH_ACCEL : 0.0);
                 if (r->charge_accel_rem > 0.0) {
                     accel_val += r->charge_accel_val;
                     r->charge_accel_rem -= eff_dt;
@@ -2937,7 +3017,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 r->hp = 0.0;
             }
 
-            r->actual_spd = uma_clamp(r->cur_spd + r->active_cur_spd_mod, 1.0, 30.0);
+            r->actual_spd = uma_clamp(r->cur_spd + r->active_cur_spd_mod, 1.0, MAX_SPEED_MS);
             r->dist_m += r->actual_spd * eff_dt;
 
             if (r->dist_m >= (double)course->distance_m) {
@@ -2946,7 +3026,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                 r->dist_m = (double)course->distance_m;
                 r->finished = 1;
                 r->finish_time = sim_time + eff_dt - frac;
-                r->disp_time = r->finish_time * 1.18;
+                r->disp_time = r->finish_time * DISPLAY_TIME_SCALE;
             }
         }
 
@@ -2959,6 +3039,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
             smp->hp_pct = (runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0;
             strncpy(smp->event_note, runners[0].last_event, sizeof(smp->event_note) - 1);
             smp->event_note[sizeof(smp->event_note) - 1] = '\0';
+            runners[0].last_event[0] = '\0';
         }
 
         if (hook != NULL && (tick % 18 == 0 || all_finished)) {
@@ -2973,9 +3054,11 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
         for (i = 0; i < n_runners; i++) {
             if (!runners[i].finished) {
                 runners[i].finish_time = sim_time + ((double)course->distance_m - runners[i].dist_m) / 15.0;
-                runners[i].disp_time = runners[i].finish_time * 1.18;
+                runners[i].disp_time = runners[i].finish_time * DISPLAY_TIME_SCALE;
             }
             out_result->configs[i] = configs[i];
+            strncpy(out_result->runner_names[i], configs[i].card.name, 47);
+            out_result->runner_names[i][47] = '\0';
             out_result->actual_times[i] = runners[i].finish_time;
             out_result->display_times[i] = runners[i].disp_time;
             out_result->end_hp_pct[i] = (runners[i].max_hp > 0.0)
@@ -3373,7 +3456,7 @@ int hof_load_from_file(VeteranNode **head, int *next_uid, const char *path) {
                         &v.blue_spark_stat, &v.blue_spark_stars,
                         &v.parent1_uid, &v.parent2_uid);
         if (parsed == 15) {
-            hof_insert(head, &v);
+            hof_append(head, &v);
             if (v.uid >= *next_uid) {
                 *next_uid = v.uid + 1;
             }
@@ -3425,10 +3508,11 @@ int telemetry_export_report_txt(const RaceResult *res, const char *txt_path) {
         int idx = res->order[i];
         char tbuf[16];
         char mbuf[16];
+        const char *rname = res->runner_names[idx][0] ? res->runner_names[idx] : res->configs[idx].card.name;
         format_race_time(res->display_times[idx], tbuf, (int)sizeof(tbuf));
         format_margin(lead_time, res->display_times[idx], mbuf, (int)sizeof(mbuf));
         fprintf(fp, "%d. %-22s | Style: %-5s | Time: %s | Margin: %-7s | EndHP: %.1f%%\n",
-                i + 1, res->configs[idx].card.name, style_name(res->configs[idx].style),
+                i + 1, rname, style_name(res->configs[idx].style),
                 tbuf, mbuf, res->end_hp_pct[idx]);
     }
     fprintf(fp, "\nKey Events:\n");
@@ -3526,14 +3610,14 @@ static void build_npc_rivals(RacerConfig *field, int n_runners, const CourseSpec
         used_ids[i] = GLOBAL_ROSTER[idx].id;
         field[i].card = GLOBAL_ROSTER[idx];
         field[i].style = roster_best_style(&field[i].card);
-        field[i].mood = (MoodLevel)uma_rand_int(MOOD_NORMAL, MOOD_GREAT);
+        field[i].mood = (MoodLevel)uma_rand_int(MOOD_NORMAL, MOOD_GOOD);
         field[i].unique_level = is_career_mode ? 3 : 4;
         field[i].is_player = 0;
-        field[i].stats.spd = avg_stat_tier + uma_rand_int(-80, 90);
-        field[i].stats.sta = (int)((double)course->distance_m * 0.28) + avg_stat_tier / 4 + uma_rand_int(-50, 80);
-        field[i].stats.pwr = avg_stat_tier - 60 + uma_rand_int(-60, 70);
-        field[i].stats.gut = avg_stat_tier / 2 + uma_rand_int(-40, 60);
-        field[i].stats.wit = avg_stat_tier / 2 + uma_rand_int(-40, 80);
+        field[i].stats.spd = avg_stat_tier + uma_rand_int(-45, 35);
+        field[i].stats.sta = (int)((double)course->distance_m * 0.28) + avg_stat_tier / 4 + uma_rand_int(-35, 50);
+        field[i].stats.pwr = avg_stat_tier - 50 + uma_rand_int(-45, 35);
+        field[i].stats.gut = avg_stat_tier / 2 + uma_rand_int(-30, 45);
+        field[i].stats.wit = avg_stat_tier / 2 + uma_rand_int(-30, 50);
         field[i].skill_count = 2;
         field[i].skills[0] = BUYABLE_SKILLS[0];
         field[i].skills[1] = BUYABLE_SKILLS[4];
@@ -3651,8 +3735,9 @@ static int is_summer_camp_turn(const CareerState *cs) {
     return (cs->turn >= 37 && cs->turn <= 40) || (cs->turn >= 61 && cs->turn <= 64);
 }
 
-static void push_career_snapshot(CareerState *cs, const char *desc) {
+static void push_career_snapshot(const AppContext *app, CareerState *cs, const char *desc) {
     TurnSnapshotNode snap;
+    const SkillNode *sn = cs->skills_head;
     int i;
     memset(&snap, 0, sizeof(snap));
     snap.turn = cs->turn;
@@ -3660,28 +3745,59 @@ static void push_career_snapshot(CareerState *cs, const char *desc) {
     snap.energy = cs->energy;
     snap.mood = (int)cs->mood;
     snap.skill_pts = cs->skill_pts;
+    snap.night_owl = cs->night_owl;
+    snap.g1_wins = cs->g1_wins;
+    snap.insp1_done = cs->insp1_done;
+    snap.insp2_done = cs->insp2_done;
+    snap.last_rolled_turn = cs->last_rolled_turn;
+    snap.cal_cur_ref = app->cal_cur;
     for (i = 0; i < 5; i++) {
         snap.facility_lv[i] = cs->facility_lv[i];
         snap.facility_cnt[i] = cs->facility_cnt[i];
+    }
+    for (i = 0; i < SUPPORT_CARD_COUNT; i++) {
+        snap.support_bonds[i] = cs->deck[i].bond;
+    }
+    while (sn != NULL && snap.equipped_skill_count < MAX_EQUIPPED_SKILLS) {
+        snap.equipped_skill_ids[snap.equipped_skill_count++] = sn->skill.id;
+        sn = sn->next;
     }
     strncpy(snap.action_desc, desc, sizeof(snap.action_desc) - 1);
     history_push(&cs->hist_head, &cs->hist_cur, &snap);
 }
 
-static void restore_from_snapshot(CareerState *cs, const TurnSnapshotNode *snap) {
+static void restore_from_snapshot(AppContext *app, CareerState *cs, const TurnSnapshotNode *snap) {
     int i;
     cs->turn = snap->turn;
     cs->stats = snap->stats;
     cs->energy = snap->energy;
     cs->mood = (MoodLevel)snap->mood;
     cs->skill_pts = snap->skill_pts;
+    cs->night_owl = snap->night_owl;
+    cs->g1_wins = snap->g1_wins;
+    cs->insp1_done = snap->insp1_done;
+    cs->insp2_done = snap->insp2_done;
+    cs->last_rolled_turn = snap->last_rolled_turn;
+    if (snap->cal_cur_ref != NULL) {
+        app->cal_cur = snap->cal_cur_ref;
+    }
     for (i = 0; i < 5; i++) {
         cs->facility_lv[i] = snap->facility_lv[i];
         cs->facility_cnt[i] = snap->facility_cnt[i];
     }
+    for (i = 0; i < SUPPORT_CARD_COUNT; i++) {
+        cs->deck[i].bond = snap->support_bonds[i];
+    }
+    skill_deck_free(&cs->skills_head, &cs->skills_tail);
+    for (i = 0; i < snap->equipped_skill_count; i++) {
+        const BuyableSkill *sk = find_buyable_skill_by_id(snap->equipped_skill_ids[i]);
+        if (sk != NULL) {
+            skill_deck_insert(&cs->skills_head, &cs->skills_tail, sk);
+        }
+    }
 }
 
-static void execute_training(CareerState *cs, int fac_idx) {
+static void execute_training(const AppContext *app, CareerState *cs, int fac_idx) {
     int summer = is_summer_camp_turn(cs);
     int lv = summer ? 5 : cs->facility_lv[fac_idx];
     int fail_pct = calc_failure_rate(cs, fac_idx);
@@ -3694,16 +3810,22 @@ static void execute_training(CareerState *cs, int fac_idx) {
     int *stat_ptrs[5];
     char note[96];
 
+    stat_ptrs[0] = &cs->stats.spd;
+    stat_ptrs[1] = &cs->stats.sta;
+    stat_ptrs[2] = &cs->stats.pwr;
+    stat_ptrs[3] = &cs->stats.gut;
+    stat_ptrs[4] = &cs->stats.wit;
+
     if (uma_rand_int(1, 100) <= fail_pct) {
-        cs->stats.spd = (cs->stats.spd > 10) ? cs->stats.spd - 5 : 1;
+        *stat_ptrs[fac_idx] = (*stat_ptrs[fac_idx] > 10) ? *stat_ptrs[fac_idx] - 10 : 1;
         if (cs->mood > MOOD_AWFUL) {
             cs->mood = (MoodLevel)(cs->mood - 1);
         }
-        cs->energy = (cs->energy + 10 > MAX_ENERGY) ? MAX_ENERGY : cs->energy + 10;
-        printf("  [!] Training FAILED (%d%% risk)! -5 SPD, Mood down.\n", fail_pct);
+        printf("  [!] Training FAILED (%d%% risk)! -10 %s, Mood down.\n",
+               fail_pct, stat_name(fac_idx));
         cs->turn++;
         snprintf(note, sizeof(note), "Train %s FAILED", stat_name(fac_idx));
-        push_career_snapshot(cs, note);
+        push_career_snapshot(app, cs, note);
         return;
     }
 
@@ -3723,11 +3845,6 @@ static void execute_training(CareerState *cs, int fac_idx) {
     growth_arr[2] = cs->trainee.growth.pwr;
     growth_arr[3] = cs->trainee.growth.gut;
     growth_arr[4] = cs->trainee.growth.wit;
-    stat_ptrs[0] = &cs->stats.spd;
-    stat_ptrs[1] = &cs->stats.sta;
-    stat_ptrs[2] = &cs->stats.pwr;
-    stat_ptrs[3] = &cs->stats.gut;
-    stat_ptrs[4] = &cs->stats.wit;
 
     for (s = 0; s < 5; s++) {
         int base_g = URA_TRAIN_TABLE[fac_idx][lv - 1][s];
@@ -3760,10 +3877,10 @@ static void execute_training(CareerState *cs, int fac_idx) {
            prod_friend > 1.01 ? " RAINBOW!" : "", cs->energy);
     cs->turn++;
     snprintf(note, sizeof(note), "Trained %s (%d cards)", stat_name(fac_idx), num_cards);
-    push_career_snapshot(cs, note);
+    push_career_snapshot(app, cs, note);
 }
 
-static void execute_rest(CareerState *cs) {
+static void execute_rest(const AppContext *app, CareerState *cs) {
     int roll;
     char note[96];
     if (is_summer_camp_turn(cs)) {
@@ -3773,7 +3890,7 @@ static void execute_rest(CareerState *cs) {
         cs->night_owl = 0;
         printf("  Summer Camp Rest & Recreation: +40 Energy, Mood up!\n");
         cs->turn++;
-        push_career_snapshot(cs, "Summer Camp Rest (+40 EN)");
+        push_career_snapshot(app, cs, "Summer Camp Rest (+40 EN)");
         return;
     }
 
@@ -3796,10 +3913,10 @@ static void execute_rest(CareerState *cs) {
     if (cs->energy > MAX_ENERGY) cs->energy = MAX_ENERGY;
     printf("  %s\n", note);
     cs->turn++;
-    push_career_snapshot(cs, note);
+    push_career_snapshot(app, cs, note);
 }
 
-static void execute_recreation(CareerState *cs) {
+static void execute_recreation(const AppContext *app, CareerState *cs) {
     cs->energy += 20;
     if (cs->energy > MAX_ENERGY) cs->energy = MAX_ENERGY;
     if (cs->mood < MOOD_GREAT) cs->mood = (MoodLevel)(cs->mood + 1);
@@ -3811,10 +3928,10 @@ static void execute_recreation(CareerState *cs) {
         printf("  Recreation: Mood -> %s, EN -> %d\n", mood_name(cs->mood), cs->energy);
     }
     cs->turn++;
-    push_career_snapshot(cs, "Recreation (Mood/EN boost)");
+    push_career_snapshot(app, cs, "Recreation (Mood/EN boost)");
 }
 
-static void manage_skill_shop(CareerState *cs) {
+static void manage_skill_shop(const AppContext *app, CareerState *cs) {
     int choice;
     do {
         int i;
@@ -3823,7 +3940,7 @@ static void manage_skill_shop(CareerState *cs) {
         printf("  [2] View Equipped Skills (Forward)\n");
         printf("  [3] View Equipped Skills (Reverse)\n");
         printf("  [4] Search Equipped Skill\n");
-        printf("  [5] Remove Equipped Skill (Delete DLL)\n");
+        printf("  [5] Remove Equipped Skill (Delete DLL + SP Refund)\n");
         printf("  [0] Back to Training\n");
         choice = read_int_range("  Choice: ", 0, 5);
         if (choice == 1) {
@@ -3842,8 +3959,11 @@ static void manage_skill_shop(CareerState *cs) {
                 } else {
                     res = skill_deck_insert(&cs->skills_head, &cs->skills_tail, sk);
                     if (res == 1) {
+                        char note[96];
                         cs->skill_pts -= sk->cost_sp;
                         printf("  Learned '%s'!\n", sk->name);
+                        snprintf(note, sizeof(note), "Learned skill: %s", sk->name);
+                        push_career_snapshot(app, cs, note);
                     } else if (res == 0) {
                         printf("  [!] Already learned.\n");
                     } else {
@@ -3863,16 +3983,33 @@ static void manage_skill_shop(CareerState *cs) {
             printf("  %s\n", found ? found->skill.name : "Not found in equipped deck.");
         } else if (choice == 5) {
             char q[48];
+            int refund = 0;
             read_nonempty_string("  Remove skill name: ", q, (int)sizeof(q));
-            printf("  %s\n", skill_deck_delete_by_name(&cs->skills_head, &cs->skills_tail, q)
-                           ? "Removed." : "Not found.");
+            if (skill_deck_delete_by_name(&cs->skills_head, &cs->skills_tail, q, &refund)) {
+                char note[96];
+                cs->skill_pts += refund;
+                printf("  Removed (+%d SP refunded).\n", refund);
+                snprintf(note, sizeof(note), "Removed skill (+%d SP)", refund);
+                push_career_snapshot(app, cs, note);
+            } else {
+                printf("  Not found.\n");
+            }
         }
     } while (choice != 0);
+}
+
+static GroundCondition roll_career_ground(void) {
+    int r = uma_rand_int(1, 100);
+    if (r <= 70) return GROUND_FIRM;
+    if (r <= 85) return GROUND_GOOD;
+    if (r <= 95) return GROUND_SOFT;
+    return GROUND_HEAVY;
 }
 
 static void run_career_g1_race(AppContext *app, CareerState *cs) {
     int course_idx = (app->cal_cur != NULL) ? app->cal_cur->course_idx : 9;
     const CourseSpec *course = &G1_COURSES[course_idx];
+    GroundCondition ground = roll_career_ground();
     RacerConfig field[MAX_RUNNERS];
     MonteCarloForecast mc;
     RaceResult res;
@@ -3898,13 +4035,13 @@ static void run_career_g1_race(AppContext *app, CareerState *cs) {
         build_npc_rivals(field, MAX_RUNNERS, course, rival_tier, 1);
     }
 
-    printf("\n  Entering G1: %s (%dm %s)\n",
-           course->name, course->distance_m, surface_name(course->surface));
-    run_monte_carlo_forecast(field, MAX_RUNNERS, course_idx, GROUND_FIRM, 1, 200, &mc);
+    printf("\n  Entering G1: %s (%dm %s, %s)\n",
+           course->name, course->distance_m, surface_name(course->surface), ground_name(ground));
+    run_monte_carlo_forecast(field, MAX_RUNNERS, course_idx, ground, 1, 200, &mc);
     printf("  Monte Carlo Win Prob: %.1f%% | Top-3: %.1f%%\n", mc.win_prob[0], mc.top3_prob[0]);
     press_enter_to_continue();
 
-    simulate_race(field, MAX_RUNNERS, course_idx, GROUND_FIRM, 1, &mc,
+    simulate_race(field, MAX_RUNNERS, course_idx, ground, 1, &mc,
                   hud_render_race_frame, &app->hud, &res);
     hud_render_race_results(&app->hud, &res, &mc);
     app->last_race = res;
@@ -3932,12 +4069,11 @@ static void run_career_g1_race(AppContext *app, CareerState *cs) {
 
     calendar_advance(&app->cal_cur);
     cs->turn++;
-    push_career_snapshot(cs, "G1 Race Completed");
+    push_career_snapshot(app, cs, "G1 Race Completed");
 }
 
 static void retire_and_archive_uma(AppContext *app, CareerState *cs) {
     VeteranNode v;
-    int max_stat = cs->stats.spd;
     int stars;
     int sk_cnt = skill_deck_count(cs->skills_head);
 
@@ -3965,7 +4101,6 @@ static void retire_and_archive_uma(AppContext *app, CareerState *cs) {
         } else {
             stars = (r <= 10) ? 2 : 1;
         }
-        (void)max_stat;
     }
     v.blue_spark_stars = stars;
 
@@ -3998,6 +4133,7 @@ void run_ura_career_session(AppContext *app) {
     cs.mood = MOOD_NORMAL;
     cs.skill_pts = 120;
     cs.turn = 1;
+    cs.last_rolled_turn = 0;
     cs.is_career_mode = 1;
     for (i = 0; i < 5; i++) {
         cs.facility_lv[i] = 1;
@@ -4028,20 +4164,27 @@ void run_ura_career_session(AppContext *app) {
     printf("  Initial Legacy Spark Inheritance Applied: +%d SPD +%d STA +%d PWR +%d GUT +%d WIT\n",
            spark_bonus.spd, spark_bonus.sta, spark_bonus.pwr, spark_bonus.gut, spark_bonus.wit);
 
-    push_career_snapshot(&cs, "Career Start (Legacy Applied)");
+    push_career_snapshot(app, &cs, "Career Start (Legacy Applied)");
     insp1_turn = (cs.max_turns == CAREER_QUICK_TURNS) ? 6 : 31;
     insp2_turn = (cs.max_turns == CAREER_QUICK_TURNS) ? 12 : 55;
 
     while (cs.turn <= cs.max_turns) {
         int action;
-        randomize_support_matrix(&cs);
-        if (cs.night_owl && uma_rand_int(1, 100) <= 25 && cs.mood > MOOD_AWFUL) {
-            cs.mood = (MoodLevel)(cs.mood - 1);
-            printf("  [!] Night Owl penalty: Mood dropped to %s.\n", mood_name(cs.mood));
+
+        /* Gate per-turn RNG and Inspiration so submenu visits never re-roll or farm bonuses. */
+        if (cs.turn != cs.last_rolled_turn) {
+            cs.last_rolled_turn = cs.turn;
+            randomize_support_matrix(&cs);
+            if (cs.night_owl && uma_rand_int(1, 100) <= 25 && cs.mood > MOOD_AWFUL) {
+                cs.mood = (MoodLevel)(cs.mood - 1);
+                printf("  [!] Night Owl penalty: Mood dropped to %s.\n", mood_name(cs.mood));
+            }
         }
 
-        if (cs.turn == insp1_turn || cs.turn == insp2_turn) {
+        if ((cs.turn == insp1_turn && !cs.insp1_done) || (cs.turn == insp2_turn && !cs.insp2_done)) {
             StatBlock april_bonus = { 0, 0, 0, 0, 0 };
+            if (cs.turn == insp1_turn) cs.insp1_done = 1;
+            else cs.insp2_done = 1;
             calc_pedigree_spark_recursive(app->hof_head, cs.parent1_uid, 0, &april_bonus);
             calc_pedigree_spark_recursive(app->hof_head, cs.parent2_uid, 0, &april_bonus);
             cs.stats.spd += april_bonus.spd / 2;
@@ -4051,6 +4194,7 @@ void run_ura_career_session(AppContext *app) {
             cs.stats.wit += april_bonus.wit / 2;
             cs.skill_pts += 45;
             printf("\n  *** APRIL INSPIRATION EVENT! Recursive 3-Gen Sparks Triggered! ***\n");
+            push_career_snapshot(app, &cs, "April Inspiration Event");
         }
 
         hud_render_career_dashboard(&app->hud, &cs);
@@ -4059,35 +4203,48 @@ void run_ura_career_session(AppContext *app) {
         printf("  [4] Train Guts  (%d%% fail)  [5] Train Wit     (%d%%)\n",
                calc_failure_rate(&cs, 3), calc_failure_rate(&cs, 4));
         printf("  [6] Rest   [7] Recreation   [8] Skill Shop (DLL)   [9] Enter G1 Race\n");
-        printf("  [10] Undo Turn (DLL)   [11] Redo Turn (DLL)   [12] View History   [0] Retire/Exit\n");
+        printf("  [10] Undo Turn (DLL)   [11] Redo Turn (DLL)   [12] View/Search History   [0] Retire/Exit\n");
         action = read_int_range("  Action: ", 0, 12);
 
         if (action >= 1 && action <= 5) {
-            execute_training(&cs, action - 1);
+            execute_training(app, &cs, action - 1);
         } else if (action == 6) {
-            execute_rest(&cs);
+            execute_rest(app, &cs);
         } else if (action == 7) {
-            execute_recreation(&cs);
+            execute_recreation(app, &cs);
         } else if (action == 8) {
-            manage_skill_shop(&cs);
+            manage_skill_shop(app, &cs);
         } else if (action == 9) {
             run_career_g1_race(app, &cs);
         } else if (action == 10) {
             if (history_undo(&cs.hist_cur)) {
-                restore_from_snapshot(&cs, cs.hist_cur);
+                restore_from_snapshot(app, &cs, cs.hist_cur);
                 printf("  Undone back to Turn %d (%s).\n", cs.turn, cs.hist_cur->action_desc);
             } else {
                 printf("  [!] Already at earliest turn.\n");
             }
         } else if (action == 11) {
             if (history_redo(&cs.hist_cur)) {
-                restore_from_snapshot(&cs, cs.hist_cur);
+                restore_from_snapshot(app, &cs, cs.hist_cur);
                 printf("  Redone forward to Turn %d (%s).\n", cs.turn, cs.hist_cur->action_desc);
             } else {
                 printf("  [!] No forward turn to redo.\n");
             }
         } else if (action == 12) {
-            history_display(cs.hist_head, cs.hist_cur);
+            int hchoice = read_int_range("  [1] Display Full Timeline  [2] Search Specific Turn: ", 1, 2);
+            if (hchoice == 1) {
+                history_display(cs.hist_head, cs.hist_cur);
+            } else {
+                int qt = read_int_range("  Turn number to find: ", 1, cs.max_turns + 1);
+                TurnSnapshotNode *found = history_search_turn(cs.hist_head, qt);
+                if (found != NULL) {
+                    printf("  Found Turn %d: SPD:%d STA:%d PWR:%d GUT:%d WIT:%d | %s\n",
+                           found->turn, found->stats.spd, found->stats.sta, found->stats.pwr,
+                           found->stats.gut, found->stats.wit, found->action_desc);
+                } else {
+                    printf("  [!] Turn %d not found in timeline.\n", qt);
+                }
+            }
             press_enter_to_continue();
         } else if (action == 0) {
             int confirm = read_int_range("  Archive to Hall of Fame before quitting? (1=Yes, 0=Abandon): ", 0, 1);
@@ -4256,7 +4413,9 @@ static void menu_roster_and_custom(AppContext *app) {
                 press_enter_to_continue();
             }
         } else if (choice == 2) {
-            roster_create_custom_uma(&app->custom_uma);
+            roster_create_custom_uma(&app->custom_uma,
+                                     app->custom_name, (int)sizeof(app->custom_name),
+                                     app->custom_title, (int)sizeof(app->custom_title));
             app->has_custom_uma = 1;
         }
     } while (choice != 0);

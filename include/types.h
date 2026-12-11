@@ -9,10 +9,17 @@
 #define MAX_SLOPES 6
 #define MAX_EQUIPPED_SKILLS 12
 #define MAX_TICK_SAMPLES 160
+#define MAX_EVENT_FEED 32
 
 #define TRACK_COLS 48
 #define DT_SEC 0.0666
 #define BASHIN_M 2.5
+#define START_SPEED_MS 3.0
+#define MAX_SPEED_MS 30.0
+#define START_DASH_ACCEL 24.0
+#define BASE_ACCEL_FLAT 0.0006
+#define BASE_ACCEL_UPHILL 0.0004
+#define DISPLAY_TIME_SCALE 1.18
 #define STAT_SOFT_CAP 1200
 #define STAT_HARD_CAP 2000
 #define MAX_ENERGY 100
@@ -176,6 +183,15 @@ typedef struct TurnSnapshotNode {
     int skill_pts;
     int facility_lv[5];
     int facility_cnt[5];
+    int support_bonds[SUPPORT_CARD_COUNT];
+    int night_owl;
+    int g1_wins;
+    int insp1_done;
+    int insp2_done;
+    int last_rolled_turn;
+    int equipped_skill_ids[MAX_EQUIPPED_SKILLS];
+    int equipped_skill_count;
+    struct CalendarNode *cal_cur_ref;
     char action_desc[96];
     struct TurnSnapshotNode *prev;
     struct TurnSnapshotNode *next;
@@ -285,13 +301,14 @@ typedef struct {
     GroundCondition ground;
     int n_runners;
     RacerConfig configs[MAX_RUNNERS];
+    char runner_names[MAX_RUNNERS][48];
     double actual_times[MAX_RUNNERS];
     double display_times[MAX_RUNNERS];
     double end_hp_pct[MAX_RUNNERS];
     int order[MAX_RUNNERS];
     int sample_count;
     RaceTickSample samples[MAX_TICK_SAMPLES];
-    char event_feed[8][80];
+    char event_feed[MAX_EVENT_FEED][80];
     int event_feed_count;
 } RaceResult;
 
@@ -326,6 +343,9 @@ typedef struct {
     int parent2_uid;
     int night_owl;
     int g1_wins;
+    int last_rolled_turn;
+    int insp1_done;
+    int insp2_done;
     SkillNode *skills_head;
     SkillNode *skills_tail;
     TurnSnapshotNode *hist_head;
@@ -341,6 +361,8 @@ typedef struct {
     RaceResult last_race;
     int has_last_race;
     UmaCard custom_uma;
+    char custom_name[48];
+    char custom_title[48];
     int has_custom_uma;
 } AppContext;
 

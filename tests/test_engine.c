@@ -139,16 +139,55 @@ static void test_lists_and_recursion(void) {
     check(hof_save_to_file(hof, "test_hof_tmp.txt") == 1, "HoF save");
     check(hof_load_from_file(&hof, &next_uid, "test_hof_tmp.txt") == 6, "HoF load");
     remove("test_hof_tmp.txt");
+    check(hof != NULL && hof->next != NULL && hof->rating >= hof->next->rating,
+          "HoF reload preserves descending rating order");
     check(hof_delete_by_uid(&hof, 6) == 1, "HoF delete");
     hof_free(&hof);
 
     /* DLL Skill Deck */
-    check(skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[0]) == 1, "Skill insert 1");
-    check(skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[3]) == 1, "Skill insert 2");
-    check(skill_deck_search(sk_head, "Maestro") != NULL, "Skill search");
-    check(skill_deck_delete_by_name(&sk_head, &sk_tail, "Maestro") == 1, "Skill delete");
-    check(skill_deck_count(sk_head) == 1, "Skill count after delete");
-    skill_deck_free(&sk_head, &sk_tail);
+    {
+        int refund = 0;
+        check(skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[0]) == 1, "Skill insert 1");
+        check(skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[3]) == 1, "Skill insert 2");
+        check(skill_deck_search(sk_head, "Maestro") != NULL, "Skill search");
+        check(skill_deck_delete_by_name(&sk_head, &sk_tail, "Swinging Maestro", &refund) == 1, "Skill exact delete");
+        check(refund == BUYABLE_SKILLS[0].cost_sp, "Skill delete SP refund");
+        check(skill_deck_count(sk_head) == 1, "Skill count after delete");
+        skill_deck_free(&sk_head, &sk_tail);
+    }
+
+    /* Green skill conditional gating & non-repeating telemetry notes */
+    {
+        RacerConfig gcfg[2];
+        RaceResult gres_firm, gres_heavy;
+        int s, event_ticks = 0;
+        memset(gcfg, 0, sizeof(gcfg));
+        gcfg[0].card = GLOBAL_ROSTER[4];
+        gcfg[0].style = STYLE_PACE;
+        gcfg[0].mood = MOOD_NORMAL;
+        gcfg[0].unique_level = 4;
+        gcfg[0].is_player = 1;
+        gcfg[0].stats.spd = 1000; gcfg[0].stats.sta = 1000;
+        gcfg[0].stats.pwr = 900;  gcfg[0].stats.gut = 600; gcfg[0].stats.wit = 700;
+        gcfg[0].skill_count = 1;
+        gcfg[0].skills[0] = BUYABLE_SKILLS[18]; /* Firm Conditions */
+        gcfg[1] = gcfg[0];
+        gcfg[1].is_player = 0;
+
+        uma_rng_seed(99u);
+        simulate_race(gcfg, 2, 11, GROUND_FIRM, 0, NULL, NULL, NULL, &gres_firm);
+        uma_rng_seed(99u);
+        simulate_race(gcfg, 2, 11, GROUND_HEAVY, 0, NULL, NULL, NULL, &gres_heavy);
+        check(gres_firm.display_times[0] != gres_heavy.display_times[0],
+              "Ground & green condition affect finish time");
+        for (s = 0; s < gres_firm.sample_count; s++) {
+            if (gres_firm.samples[s].event_note[0] != '\0') {
+                event_ticks++;
+            }
+        }
+        check(event_ticks <= 2 && gres_firm.sample_count > 10,
+              "Telemetry CSV clears stale event notes after sampling");
+    }
 
     /* DLL History Undo/Redo */
     memset(&s1, 0, sizeof(s1)); s1.turn = 1;
