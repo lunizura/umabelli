@@ -1,0 +1,108 @@
+name: Umabelli C11 CI
+
+on:
+  push:
+    branches: [ "master", "main" ]
+  pull_request:
+    branches: [ "master", "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-gcc:
+    name: Build & Test (Ubuntu GCC C11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build & Run Unit Tests
+        run: make all test
+
+      - name: CLI Smoke & Determinism Check
+        run: |
+          ./umabelli --version
+          ./umabelli --list-courses > /dev/null
+          ./umabelli --list-roster Gold > /dev/null
+          ./umabelli --quick-sim --seed 42 --sims 50 --no-color --ascii --csv /tmp/uma.csv --report /tmp/uma.txt > /tmp/run1.txt
+          ./umabelli --quick-sim --seed 42 --sims 50 --no-color --ascii > /tmp/run2.txt
+          diff -u <(grep -v "export (" /tmp/run1.txt) /tmp/run2.txt
+          test -s /tmp/uma.csv
+          test -s /tmp/uma.txt
+
+      - name: Verify Single-File Amalgamation
+        run: |
+          python3 scripts/amalgamate.py
+          gcc -std=c11 -Wall -Wextra -Werror -pedantic -O2 dist/umabelli.c -o /tmp/umabelli_single
+          /tmp/umabelli_single --version
+
+  linux-sanitizers:
+    name: Sanitizers (Ubuntu Clang ASan+UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build & Run Engine Tests under ASan+UBSan
+        run: make CC=clang asan
+
+      - name: Run CLI Quick-Sim under ASan+UBSan
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror -pedantic -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -Iinclude src/*.c -o /tmp/umabelli_asan
+          /tmp/umabelli_asan --quick-sim --seed 123 --sims 25 --no-color --ascii > /dev/null
+
+  windows-msvc:
+    name: Build & Test (Windows MSVC CMake)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Configure CMake
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Run CTest
+        working-directory: build
+        run: ctest -C Release --output-on-failure
+
+  windows-mingw:
+    name: Build & Test (Windows MinGW GCC)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build & Test with GCC
+        shell: cmd
+        run: |
+          build.bat
+          test.bat
+          umabelli.exe --quick-sim --seed 42 --sims 25 --no-color --ascii > NUL
+
+  macos-clang:
+    name: Build & Test (macOS Clang C11)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build & Run Tests
+        run: make CC=clang all test
