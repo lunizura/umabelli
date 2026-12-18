@@ -211,6 +211,132 @@ static void test_lists_and_recursion(void) {
     calendar_free(&c_tail, &c_cur);
 }
 
+static void test_edge_cases_and_serialization(void) {
+    char tbuf[16];
+    VeteranNode *hof = NULL;
+    VeteranNode v;
+    int next_uid = 1;
+    RaceResult r1, r2;
+    RacerConfig cfg[2];
+    SkillNode *sk_head = NULL;
+    SkillNode *sk_tail = NULL;
+    TurnSnapshotNode *h_head = NULL;
+    TurnSnapshotNode *h_cur = NULL;
+    TurnSnapshotNode snap;
+    CalendarNode *c_tail = NULL;
+    CalendarNode *c_cur = NULL;
+    FILE *fp;
+    char line[256];
+    int found_escaped = 0;
+
+    /* format_race_time rounding boundaries */
+    format_race_time(0.0, tbuf, (int)sizeof(tbuf));
+    check(strcmp(tbuf, "0:00.00") == 0, "format_race_time(0.0)");
+    format_race_time(-5.0, tbuf, (int)sizeof(tbuf));
+    check(strcmp(tbuf, "0:00.00") == 0, "format_race_time(-5.0)");
+    format_race_time(59.996, tbuf, (int)sizeof(tbuf));
+    check(strcmp(tbuf, "1:00.00") == 0, "format_race_time(59.996) carries to next minute");
+    format_race_time(119.999, tbuf, (int)sizeof(tbuf));
+    check(strcmp(tbuf, "2:00.00") == 0, "format_race_time(119.999) carries to 2:00.00");
+
+    /* Math edge cases */
+    check(uma_sqrt(-4.0) == 0.0, "uma_sqrt(-4) == 0");
+    check(uma_pow(0.0, 0.0) == 1.0, "uma_pow(0, 0) == 1");
+    check(uma_clamp(15.0, 0.0, 10.0) == 10.0, "uma_clamp hi");
+    check(uma_clamp(-3.0, 0.0, 10.0) == 0.0, "uma_clamp lo");
+
+    /* HoF pipe delimiter sanitization */
+    memset(&v, 0, sizeof(v));
+    v.uid = 1;
+    v.card_id = 999999;
+    strncpy(v.name, "Pipe|Runner", sizeof(v.name) - 1);
+    strncpy(v.title, "[Cut|Title]", sizeof(v.title) - 1);
+    v.final_stats.spd = 1200; v.final_stats.sta = 1000;
+    v.final_stats.pwr = 1100; v.final_stats.gut = 700; v.final_stats.wit = 800;
+    v.rating = 14000;
+    strncpy(v.rank_grade, "S+", sizeof(v.rank_grade) - 1);
+    v.blue_spark_stat = 0; v.blue_spark_stars = 3;
+    hof_insert(&hof, &v);
+    check(hof_save_to_file(hof, "test_hof_pipe_tmp.txt") == 1, "HoF pipe save");
+    hof_free(&hof);
+    check(hof_load_from_file(&hof, &next_uid, "test_hof_pipe_tmp.txt") == 1, "HoF pipe reload count");
+    remove("test_hof_pipe_tmp.txt");
+    check(hof != NULL && strcmp(hof->name, "Pipe/Runner") == 0, "HoF pipe sanitized in name");
+    check(hof != NULL && strcmp(hof->title, "[Cut/Title]") == 0, "HoF pipe sanitized in title");
+    hof_free(&hof);
+
+    /* CSV quote escaping */
+    memset(&r1, 0, sizeof(r1));
+    r1.sample_count = 1;
+    r1.samples[0].sim_time = 1.25;
+    r1.samples[0].phase = 1;
+    r1.samples[0].dist_m = 25.0;
+    r1.samples[0].speed = 20.0;
+    r1.samples[0].hp_pct = 98.5;
+    strncpy(r1.samples[0].event_note, "Skill \"Apex\" fired", sizeof(r1.samples[0].event_note) - 1);
+    check(telemetry_export_race_csv(&r1, "test_csv_tmp.csv") == 1, "CSV export with quotes");
+    fp = fopen("test_csv_tmp.csv", "r");
+    if (fp != NULL) {
+        while (fgets(line, (int)sizeof(line), fp) != NULL) {
+            if (strstr(line, "\"Skill \"\"Apex\"\" fired\"") != NULL) {
+                found_escaped = 1;
+            }
+        }
+        fclose(fp);
+    }
+    remove("test_csv_tmp.csv");
+    check(found_escaped == 1, "CSV escapes double quotes per RFC 4180");
+
+    /* Empty/NULL query must NOT delete list entries */
+    skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[0]);
+    check(skill_deck_delete_by_name(&sk_head, &sk_tail, "", NULL) == 0, "Skill delete ignores empty query");
+    check(skill_deck_delete_by_name(&sk_head, &sk_tail, NULL, NULL) == 0, "Skill delete ignores NULL query");
+    check(skill_deck_count(sk_head) == 1, "Skill deck untouched after empty delete");
+    skill_deck_free(&sk_head, &sk_tail);
+
+    calendar_insert(&c_tail, 0, 3, "Solo", 1, "Solo Cup");
+    c_cur = c_tail;
+    check(calendar_delete_by_name(&c_tail, &c_cur, "") == 0, "Calendar delete ignores empty query");
+    check(calendar_delete_by_name(&c_tail, &c_cur, NULL) == 0, "Calendar delete ignores NULL query");
+    check(calendar_delete_by_name(&c_tail, &c_cur, "Solo Cup") == 1, "Calendar delete single node");
+    check(c_tail == NULL && c_cur == NULL, "Calendar tail/cur NULL after deleting sole node");
+
+    /* history_push when head != NULL && cur == NULL must not leak */
+    memset(&snap, 0, sizeof(snap));
+    snap.turn = 1;
+    history_push(&h_head, &h_cur, &snap);
+    h_cur = NULL;
+    snap.turn = 2;
+    history_push(&h_head, &h_cur, &snap);
+    history_free(&h_head, &h_cur);
+
+    /* Simulation determinism and bounds/NULL guards */
+    simulate_race(NULL, 2, 0, GROUND_FIRM, 0, NULL, NULL, NULL, NULL);
+    run_monte_carlo_forecast(NULL, 2, 0, GROUND_FIRM, 0, 5, NULL);
+    memset(cfg, 0, sizeof(cfg));
+    cfg[0].card = GLOBAL_ROSTER[0];
+    cfg[0].style = roster_best_style(&cfg[0].card);
+    cfg[0].mood = MOOD_GREAT;
+    cfg[0].unique_level = 4;
+    cfg[0].is_player = 1;
+    cfg[0].stats.spd = 1000; cfg[0].stats.sta = 1000;
+    cfg[0].stats.pwr = 900;  cfg[0].stats.gut = 600; cfg[0].stats.wit = 700;
+    cfg[1] = cfg[0];
+    cfg[1].is_player = 0;
+
+    uma_rng_seed(777u);
+    simulate_race(cfg, 2, 5, GROUND_GOOD, 0, NULL, NULL, NULL, &r1);
+    uma_rng_seed(777u);
+    simulate_race(cfg, 2, 5, GROUND_GOOD, 0, NULL, NULL, NULL, &r2);
+    check(r1.display_times[0] == r2.display_times[0] && r1.display_times[1] == r2.display_times[1],
+          "Simulation is deterministic for identical seed");
+    check(r1.order[0] == r2.order[0], "Simulation finish order is deterministic");
+
+    /* Out-of-range course_idx clamps safely to 0 */
+    simulate_race(cfg, 2, 999, GROUND_FIRM, 0, NULL, NULL, NULL, &r1);
+    check(r1.course_idx == 0, "Out-of-range course_idx clamps to 0");
+}
+
 int main(void) {
     uma_rng_seed(42u);
     printf("Running UMABELLI automated engine tests...\n");
@@ -218,6 +344,7 @@ int main(void) {
     test_roster_invariants();
     test_all_courses_simulation();
     test_lists_and_recursion();
+    test_edge_cases_and_serialization();
 
     printf("Passed: %d | Failed: %d | Live allocations: %d\n",
            g_pass, g_fail, uma_mem_live_count());
