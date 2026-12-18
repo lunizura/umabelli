@@ -774,6 +774,197 @@ static void test_career_snapshot_and_hazard_fixes(void) {
     calendar_free(&app.cal_tail, &app.cal_cur);
 }
 
+static void test_review_regression_fixes(void) {
+    SupportSlot deck[SUPPORT_CARD_COUNT];
+    int grid[5][SUPPORT_CARD_COUNT];
+    int hgrid[5][SUPPORT_CARD_COUNT];
+    const int (*cgrid)[SUPPORT_CARD_COUNT] = (const int (*)[SUPPORT_CARD_COUNT])grid;
+    int growth_z[5] = { 0, 0, 0, 0, 0 };
+    TrainingOutcome out, out2;
+    char err[128];
+    int i, sc, t, f, s;
+
+    /* Deck validation: at most 1 borrowed support card */
+    support_build_default_deck(deck, 100701, SCEN_URA);
+    deck[4].is_borrow = 1;
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 0,
+          "rejects deck with 2 borrowed support cards");
+    deck[4].is_borrow = 0;
+    deck[5].is_borrow = 0;
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 1,
+          "allows deck with 0 borrowed support cards");
+
+    /* Default deck auto-swap valid across all 118 roster entries x 3 scenarios */
+    {
+        int all_ok = 1;
+        for (i = 0; i < ROSTER_COUNT; i++) {
+            for (sc = 0; sc < SCENARIO_COUNT; sc++) {
+                support_build_default_deck(deck, GLOBAL_ROSTER[i].id, (ScenarioId)sc);
+                if (!support_deck_validate(deck, GLOBAL_ROSTER[i].id, NULL, 0)) {
+                    all_ok = 0;
+                }
+            }
+        }
+        check(all_ok == 1, "default deck valid for all 118 roster entries x 3 scenarios");
+    }
+
+    /* Multi-card multiplicative Failure Protection (order-independent) + single-card floor */
+    {
+        const int *ura_spd1 = scenario_training_row(scenario_get(SCEN_URA), 0, 1, 0);
+        memset(deck, 0, sizeof(deck));
+        memset(grid, 0, sizeof(grid));
+        /* Slot 0: MLB Tazuna (FP 30+10=40%), Slot 1: MLB Riko (FP 15+10=25%) */
+        deck[0].catalog_idx = 7; deck[0].limit_break = 4; deck[0].level = 50;
+        deck[1].catalog_idx = 8; deck[1].limit_break = 4; deck[1].level = 50;
+        grid[0][0] = 1;
+        support_calc_training(deck, cgrid, NULL, 0, ura_spd1, growth_z, 0.0, 1.0, 33, 0, 0, 0, 0, &out);
+        /* 33 - floor(33 * 40 / 100) = 33 - 13 = 20 */
+        check(out.final_fail_pct == 20, "single-card FP 40% on 33% -> 20%");
+        grid[0][1] = 1;
+        support_calc_training(deck, cgrid, NULL, 0, ura_spd1, growth_z, 0.0, 1.0, 40, 0, 0, 0, 0, &out);
+        /* 1 - (0.60 * 0.75) = 0.55; 40 - floor(40 * 0.55) = 18 (not naive sum 14) */
+        check(out.final_fail_pct == 18, "multi-card FP stacks multiplicatively (40%+25% on 40% -> 18%)");
+        /* Order independence: swap Tazuna and Riko */
+        deck[0].catalog_idx = 8;
+        deck[1].catalog_idx = 7;
+        support_calc_training(deck, cgrid, NULL, 0, ura_spd1, growth_z, 0.0, 1.0, 40, 0, 0, 0, 0, &out2);
+        check(out.final_fail_pct == out2.final_fail_pct, "multi-card FP is order-independent");
+    }
+
+    /* Placement stress test: 6 identical-specialty SPD cards still respect max 5/facility */
+    {
+        static const int six_spd[SUPPORT_CARD_COUNT] = { 0, 0, 0, 0, 0, 0 };
+        int max_fac = 0;
+        int saw_five = 0;
+        int dup_card = 0;
+        memset(deck, 0, sizeof(deck));
+        for (i = 0; i < SUPPORT_CARD_COUNT; i++) {
+            deck[i].catalog_idx = six_spd[i];
+            deck[i].limit_break = 4;
+            deck[i].level = 50;
+        }
+        uma_rng_seed(9001u);
+        for (t = 0; t < 3000; t++) {
+            support_roll_placement(deck, grid, hgrid, 0);
+            for (f = 0; f < 5; f++) {
+                int cnt = 0;
+                for (s = 0; s < SUPPORT_CARD_COUNT; s++) cnt += grid[f][s];
+                if (cnt > max_fac) max_fac = cnt;
+                if (f == 0 && cnt == 5) saw_five = 1;
+            }
+            for (s = 0; s < SUPPORT_CARD_COUNT; s++) {
+                int seen = 0;
+                for (f = 0; f < 5; f++) seen += grid[f][s];
+                if (seen > 1) dup_card = 1;
+            }
+        }
+        check(max_fac <= SUPPORT_MAX_PER_FAC && dup_card == 0,
+              "6-SPD stress placement stays <= 5/fac and <= 1 fac/card");
+        check(saw_five == 1, "6-SPD stress placement reaches 5-on-Speed cap without overflow");
+    }
+
+    /* support_clamp_stats handles cap <= 0 cleanly */
+    {
+        StatBlock st = { 500, 500, 500, 500, 500 };
+        StatBlock bad_caps = { 0, -50, 1, 2000, 9999 };
+        support_clamp_stats(&st, &bad_caps);
+        check(st.spd == 1 && st.sta == 1 && st.pwr == 1 && st.gut == 500 && st.wit == 500,
+              "support_clamp_stats guards cap <= 0 to minimum 1");
+    }
+
+    /* career_preview_training guards out-of-bounds fac_idx */
+    {
+        CareerState cs;
+        career_init_state(&cs, &GLOBAL_ROSTER[0], SCEN_URA, CAREER_FULL_TURNS, STYLE_PACE, 0);
+        out.stat_gain[0] = 999;
+        career_preview_training(&cs, -1, &out);
+        check(out.stat_gain[0] == 0 && uma_fabs(out.prod_rainbow - 1.0) < 1e-6,
+              "career_preview_training guards fac_idx < 0");
+        out.stat_gain[0] = 999;
+        career_preview_training(&cs, 5, &out);
+        check(out.stat_gain[0] == 0 && uma_fabs(out.prod_rainbow - 1.0) < 1e-6,
+              "career_preview_training guards fac_idx >= 5");
+    }
+
+    /* career_replace_snapshot avoids Undo trap on Unity team race & GM milestone + Darley wisdom */
+    {
+        AppContext app;
+        CareerState cs;
+        int t4_spd, t5_spd, t5_cap_spd, t5_sp;
+        memset(&app, 0, sizeof(app));
+        hof_seed_defaults(&app.hof_head, &app.next_uid);
+        calendar_init_default(&app.cal_tail, &app.cal_cur);
+        uma_rng_seed(777u);
+
+        /* Grandmasters Quick: Turn 4 -> Turn 5 (milestone 0) -> Turn 6 (April Inspiration) */
+        career_init_state(&cs, &GLOBAL_ROSTER[5], SCEN_GRANDMASTERS, CAREER_QUICK_TURNS, STYLE_PACE, 0);
+        support_build_default_deck(cs.deck, cs.trainee.id, SCEN_GRANDMASTERS);
+        cs.parent1_uid = app.hof_head->uid;
+        cs.turn = 4;
+        cs.gm.wisdom_ready = GM_DARLEY;
+        cs.energy = 60;
+        cs.mood = MOOD_BAD;
+        career_roll_turn_state(&app, &cs, 0);
+        career_push_snapshot(&app, &cs, "Turn 4");
+        t4_spd = cs.stats.spd;
+
+        /* Advance to Turn 5, activate Darley before milestone, replace Turn 5 snapshot */
+        career_advance_turn_and_snapshot(&app, &cs, "Turn 5 arrive", 0);
+        gm_activate_wisdom(&cs.gm, &cs.energy, &cs.mood);
+        cs.gm.milestone_done[0] = 1;
+        cs.stats.spd += 15;
+        career_replace_snapshot(&app, &cs, "GM Milestone #0");
+        t5_spd = cs.stats.spd;
+        t5_cap_spd = cs.stat_caps.spd;
+        t5_sp = cs.skill_pts;
+
+        /* Single Undo returns directly to Turn 4 (not trapped on Turn 5 with milestone_done==0) */
+        check(history_undo(&cs.hist_cur) == 1, "Undo past GM milestone succeeds");
+        career_restore_snapshot(&app, &cs, cs.hist_cur);
+        check(cs.turn == 4 && cs.gm.milestone_done[0] == 0 && cs.gm.wisdom_ready == GM_DARLEY &&
+              cs.gm.active_wisdom == GM_NONE && cs.stats.spd == t4_spd && cs.mood == MOOD_BAD,
+              "Undo returns directly to Turn 4 pre-milestone with Darley ready");
+
+        /* Redo restores exact Turn 5 post-milestone state with milestone_done==1 */
+        check(history_redo(&cs.hist_cur) == 1, "Redo back to GM milestone succeeds");
+        career_restore_snapshot(&app, &cs, cs.hist_cur);
+        check(cs.turn == 5 && cs.gm.milestone_done[0] == 1 && cs.gm.active_wisdom == GM_DARLEY &&
+              cs.gm.wisdom_ready == GM_NONE && cs.stats.spd == t5_spd && cs.mood == MOOD_GREAT,
+              "Redo restores Turn 5 post-milestone with Darley active");
+
+        /* Advance to Turn 6: Darley clears, April Inspiration triggers */
+        career_advance_turn_and_snapshot(&app, &cs, "Turn 6 arrive", 0);
+        check(cs.turn == 6 && cs.gm.active_wisdom == GM_NONE && cs.insp1_done == 1 &&
+              cs.skill_pts == t5_sp + 45 && cs.stat_caps.spd >= t5_cap_spd,
+              "Turn 6 clears Darley wisdom and triggers April Inspiration (+45 SP)");
+
+        /* Undo back to Turn 5 restores insp1_done, stat_caps, and SP */
+        check(history_undo(&cs.hist_cur) == 1, "Undo past April Inspiration succeeds");
+        career_restore_snapshot(&app, &cs, cs.hist_cur);
+        check(cs.turn == 5 && cs.insp1_done == 0 && cs.stat_caps.spd == t5_cap_spd &&
+              cs.skill_pts == t5_sp && cs.gm.active_wisdom == GM_DARLEY,
+              "Undo past April Inspiration restores stat_caps, SP, and active wisdom");
+
+        /* HUD render with NIGHT OWL + CHARMING + Godolphin Barb */
+        {
+            HudConfig hc;
+            hc.palette = PAL_PLAIN;
+            hc.playback = PLAY_INSTANT;
+            hc.ascii_mode = 1;
+            cs.night_owl = 1;
+            cs.charming = 1;
+            cs.gm.active_wisdom = GM_GODOLPHIN;
+            hud_render_career_dashboard(&hc, &cs);
+            check(1, "HUD renders NIGHT OWL + CHARMING + Godolphin safely");
+        }
+
+        skill_deck_free(&cs.skills_head, &cs.skills_tail);
+        history_free(&cs.hist_head, &cs.hist_cur);
+        calendar_free(&app.cal_tail, &app.cal_cur);
+        hof_free(&app.hof_head);
+    }
+}
+
 int main(void) {
     uma_rng_seed(42u);
     printf("Running UMABELLI automated engine tests...\n");
@@ -785,6 +976,7 @@ int main(void) {
     test_support_card_system();
     test_scenario_mechanics();
     test_career_snapshot_and_hazard_fixes();
+    test_review_regression_fixes();
 
     printf("Passed: %d | Failed: %d | Live allocations: %d\n",
            g_pass, g_fail, uma_mem_live_count());

@@ -391,6 +391,7 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
     char linebuf[256];
     int summer;
     int lv6_active;
+    int godolphin_active;
     int byerley_active;
     int f, s;
 
@@ -401,12 +402,13 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
     vb = vbar(cfg);
     summer = hud_is_summer_camp(cs);
     lv6_active = (cs->scenario_id == SCEN_GRANDMASTERS && cs->gm.active_wisdom == GM_DARLEY);
+    godolphin_active = (cs->scenario_id == SCEN_GRANDMASTERS && cs->gm.active_wisdom == GM_GODOLPHIN);
     byerley_active = (cs->scenario_id == SCEN_GRANDMASTERS && cs->gm.active_wisdom == GM_BYERLEY);
 
     build_hp_bar((double)cs->energy, en_bar, (int)sizeof(en_bar), 10, cfg->ascii_mode);
     hud_apply_palette(cfg);
     hud_print_box_line(cfg, 'T', 84);
-    snprintf(linebuf, sizeof(linebuf), "%-5s [%2d/%2d]%s | %-18.18s %-20.20s | G1:%2d | Fans:%d",
+    snprintf(linebuf, sizeof(linebuf), "%-5s [%2d/%2d]%s | %-18.18s %-17.17s | G1:%2d | Fans:%d",
              sc->short_name, cs->turn, cs->max_turns, summer ? " SUM" : "",
              cs->trainee.name, cs->trainee.title, cs->g1_wins, cs->fans);
     printf("  %s %-80.80s %s\n", vb, linebuf, vb);
@@ -423,7 +425,7 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
                  lv6_active ? 35 : 0),
              support_deck_fan_bonus(cs->deck));
     printf("  %s %-80.80s %s\n", vb, linebuf, vb);
-    printf("  %s ENERGY:[%s] %3d/100%-12.12s%-10.10s                                %s\n",
+    printf("  %s ENERGY:[%s] %3d/100%-12.12s%-11.11s                               %s\n",
            vb, en_bar, cs->energy,
            cs->night_owl ? " [NIGHT OWL]" : "",
            cs->charming ? " [CHARMING]" : "", vb);
@@ -475,7 +477,7 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
             if (cs->support_grid[f][s] > 0) {
                 const SupportCardSpec *sp = support_slot_spec(&cs->deck[s]);
                 int is_rb = 0;
-                int is_hint = (cs->support_hint_grid[f][s] > 0);
+                int is_hint = (cs->support_hint_grid[f][s] > 0) || godolphin_active;
                 const char *role = "";
                 if (sp != NULL) {
                     if (byerley_active ||

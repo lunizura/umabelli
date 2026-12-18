@@ -419,6 +419,7 @@ double support_specialty_weight(const SupportCardSpec *spec, const SupportEffSta
 int support_deck_validate(const SupportSlot deck[SUPPORT_CARD_COUNT], int trainee_id,
                           char *err_buf, size_t err_sz) {
     int t_cid = uma_char_id(trainee_id);
+    int borrow_cnt = 0;
     int i, j;
 
     if (deck == NULL) {
@@ -441,6 +442,15 @@ int support_deck_validate(const SupportSlot deck[SUPPORT_CARD_COUNT], int traine
                          i + 1, deck[i].limit_break);
             }
             return 0;
+        }
+        if (deck[i].is_borrow) {
+            borrow_cnt++;
+            if (borrow_cnt > 1) {
+                if (err_buf != NULL && err_sz > 0) {
+                    snprintf(err_buf, err_sz, "Deck may contain at most 1 borrowed support card.");
+                }
+                return 0;
+            }
         }
         if (t_cid >= 0 && si->char_id == t_cid) {
             if (err_buf != NULL && err_sz > 0) {
@@ -606,6 +616,7 @@ void support_calc_training(const SupportSlot deck[SUPPORT_CARD_COUNT],
     double mood_factor;
     double train_factor;
     double card_factor;
+    double fail_keep = 1.0;
 
     if (out == NULL) {
         return;
@@ -651,6 +662,10 @@ void support_calc_training(const SupportSlot deck[SUPPORT_CARD_COUNT],
             out->sum_mood_eff += eff.mood_eff;
             out->sum_train_eff += (eff.train_eff + eff.uniq_train_eff);
             out->sum_fail_prot += eff.fail_prot;
+            if (eff.fail_prot > 0) {
+                int cfp = (eff.fail_prot > 100) ? 100 : eff.fail_prot;
+                fail_keep *= (double)(100 - cfp) / 100.0;
+            }
             out->sum_ecr += eff.ecr;
             if (fac_idx == 4 && out->is_rainbow_slot[s]) {
                 out->sum_wit_rec += eff.wit_friend_rec;
@@ -708,11 +723,13 @@ void support_calc_training(const SupportSlot deck[SUPPORT_CARD_COUNT],
     if (force_zero_fail || base_fail <= 0) {
         out->final_fail_pct = 0;
     } else {
-        int fp = out->sum_fail_prot;
+        double eff_fp_frac = 1.0 - fail_keep;
         int f;
-        if (fp < 0) fp = 0;
-        if (fp > 100) fp = 100;
-        f = base_fail - (base_fail * fp) / 100;
+        if (eff_fp_frac < 0.0) eff_fp_frac = 0.0;
+        if (eff_fp_frac > 1.0) eff_fp_frac = 1.0;
+        /* Single card equals base_fail - floor(base_fail * fp / 100);
+         * multiple cards stack multiplicatively via 1 - prod(1 - fp_i). */
+        f = base_fail - (int)((double)base_fail * eff_fp_frac + 1e-9);
         if (f < 0) f = 0;
         out->final_fail_pct = f;
     }
@@ -757,11 +774,11 @@ void support_clamp_caps(StatBlock *caps) {
 void support_clamp_stats(StatBlock *st, const StatBlock *caps) {
     int c_spd, c_sta, c_pwr, c_gut, c_wit;
     if (st == NULL || caps == NULL) return;
-    c_spd = (caps->spd > STAT_HARD_CAP) ? STAT_HARD_CAP : caps->spd;
-    c_sta = (caps->sta > STAT_HARD_CAP) ? STAT_HARD_CAP : caps->sta;
-    c_pwr = (caps->pwr > STAT_HARD_CAP) ? STAT_HARD_CAP : caps->pwr;
-    c_gut = (caps->gut > STAT_HARD_CAP) ? STAT_HARD_CAP : caps->gut;
-    c_wit = (caps->wit > STAT_HARD_CAP) ? STAT_HARD_CAP : caps->wit;
+    c_spd = clamp_int(caps->spd, 1, STAT_HARD_CAP);
+    c_sta = clamp_int(caps->sta, 1, STAT_HARD_CAP);
+    c_pwr = clamp_int(caps->pwr, 1, STAT_HARD_CAP);
+    c_gut = clamp_int(caps->gut, 1, STAT_HARD_CAP);
+    c_wit = clamp_int(caps->wit, 1, STAT_HARD_CAP);
     st->spd = clamp_int(st->spd, 1, c_spd);
     st->sta = clamp_int(st->sta, 1, c_sta);
     st->pwr = clamp_int(st->pwr, 1, c_pwr);
@@ -823,6 +840,19 @@ int support_apply_fan_bonus(int base_fans, int fan_bonus_pct) {
     return (base_fans * (100 + fan_bonus_pct)) / 100;
 }
 
+static int support_matches_query(const SupportCardSpec *sp, const char *query) {
+    if (query == NULL || query[0] == '\0') {
+        return 1;
+    }
+    if (str_equals_ci(query, "R") || str_equals_ci(query, "SR") || str_equals_ci(query, "SSR")) {
+        return str_equals_ci(support_rarity_name(sp->rarity), query);
+    }
+    return str_contains_ci(sp->name, query) ||
+           str_contains_ci(sp->title, query) ||
+           str_contains_ci(support_type_name(sp->type), query) ||
+           str_equals_ci(support_type_short(sp->type), query);
+}
+
 void support_list_catalog_cli(const char *query) {
     int i;
     int shown = 0;
@@ -832,25 +862,26 @@ void support_list_catalog_cli(const char *query) {
         const SupportCardSpec *sp = &SUPPORT_CATALOG[i];
         SupportSlot tmp;
         SupportEffStats eff;
-        if (query != NULL && query[0] != '\0' &&
-            !str_contains_ci(sp->name, query) &&
-            !str_contains_ci(sp->title, query) &&
-            !str_contains_ci(support_type_name(sp->type), query) &&
-            !str_contains_ci(support_rarity_name(sp->rarity), query)) {
+        double fb_mult;
+        int eff_fb;
+        if (!support_matches_query(sp, query)) {
             continue;
         }
         init_slot(&tmp, i, 4, 0);
         support_calc_effective(&tmp, NULL, 0, &eff);
+        fb_mult = (1.0 + (double)eff.friend_bonus / 100.0) *
+                  (1.0 + (double)eff.uniq_friend_bonus / 100.0);
+        eff_fb = (int)((fb_mult - 1.0) * 100.0 + 0.5);
         printf("%5d | %-3s | %-3s  | %-20.20s | %-24.24s | %2d%% | %2d%% | %3d | %2d | %s\n",
                sp->id, support_rarity_name(sp->rarity), support_type_short(sp->type),
                sp->name, sp->title,
-               eff.friend_bonus, eff.train_eff + eff.uniq_train_eff,
+               eff_fb, eff.train_eff + eff.uniq_train_eff,
                (int)(support_specialty_weight(sp, &eff) + 0.5),
                eff.race_bonus,
                sp->data_partial ? "[partial]" : "MLB exact");
         shown++;
     }
-    printf("Total shown: %d / %d (SP = specialty bucket weight vs 100 non-spec / 50 absent)\n",
+    printf("Total shown: %d / %d (FB/TE/SP include static unique; SP weight vs 100 non-spec / 50 absent)\n",
            shown, SUPPORT_CATALOG_COUNT);
 }
 
@@ -865,11 +896,7 @@ int support_browse_and_pick(int *out_catalog_idx) {
     }
     for (i = 0; i < SUPPORT_CATALOG_COUNT; i++) {
         const SupportCardSpec *sp = &SUPPORT_CATALOG[i];
-        if (q[0] != '\0' &&
-            !str_contains_ci(sp->name, q) &&
-            !str_contains_ci(sp->title, q) &&
-            !str_contains_ci(support_type_name(sp->type), q) &&
-            !str_contains_ci(support_rarity_name(sp->rarity), q)) {
+        if (!support_matches_query(sp, q)) {
             continue;
         }
         printf("  %2d. [%-3s %-3s] %-20.20s %-24.24s | %s\n",

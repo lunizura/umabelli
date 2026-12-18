@@ -83,7 +83,7 @@ gcc -std=c11 -Wall -Wextra -Werror -pedantic -O2 -Iinclude src/*.c -o umabelli
 ### Makefile (Linux / macOS / MSYS2)
 ```bash
 make            # Build optimized umabelli binary
-make test       # Build and run automated engine test suite (835 checks)
+make test       # Build and run automated engine test suite (854 checks)
 make asan       # Run engine test suite under ASan + UBSan
 make amalgamate # Generate standalone single-file dist/umabelli.c
 ```
@@ -159,7 +159,7 @@ umabelli/
 │   └── career.h         # Multi-scenario career loop, deck builder & exhibition wizard
 ├── src/                 # Corresponding C11 implementations + CLI entry point (main.c)
 ├── tests/
-│   └── test_engine.c    # 835 automated checks + live heap allocation leak check
+│   └── test_engine.c    # 854 automated checks + live heap allocation leak check
 ├── scripts/
 │   └── amalgamate.py    # Zero-dependency single-file dist/umabelli.c generator
 ├── docs/assets/         # Sample deterministic race capture (PNG + TXT)
@@ -175,7 +175,7 @@ umabelli/
 
 ## Verification
 
-- **835 automated engine & invariant checks** in `tests/test_engine.c` covering pure-C math accuracy, all 118 card base-stat/growth-rate invariants, all 14 G1 courses, Monte Carlo probability sums, 22-card support catalog & duplicate-`char_id` validation, specialty priority placement, unique stacking/conditionals, training & over-1200 halving math, Unity Cup & Grandmasters mechanics (including the Slot #1 / Slot #5 tablet rule), Undo/Redo snapshot & discounted-skill refund integrity, stat clamping, recursive MergeSort, 3-generation pedigree spark inheritance, SLL/DLL/CLL edge cases, race-time rounding boundaries, pipe/quote serialization safety, determinism, and zero leaked heap allocations via `uma_mem_live_count()`.
+- **854 automated engine & invariant checks** in `tests/test_engine.c` covering pure-C math accuracy, all 118 card base-stat/growth-rate invariants, all 14 G1 courses, Monte Carlo probability sums, 22-card support catalog & duplicate-`char_id` validation, specialty priority placement, unique stacking/conditionals, training & over-1200 halving math, Unity Cup & Grandmasters mechanics (including the Slot #1 / Slot #5 tablet rule), Undo/Redo snapshot & discounted-skill refund integrity, stat clamping, recursive MergeSort, 3-generation pedigree spark inheritance, SLL/DLL/CLL edge cases, race-time rounding boundaries, pipe/quote serialization safety, determinism, and zero leaked heap allocations via `uma_mem_live_count()`.
 - **Continuous Integration** (`.github/workflows/ci.yml`) compiles and tests across Ubuntu GCC, Ubuntu Clang (`ASan + UBSan`), Windows MSVC (CMake/CTest), Windows MinGW GCC, and macOS Clang, including single-file amalgamation verification.
 
 ---

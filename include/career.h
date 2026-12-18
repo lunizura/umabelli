@@ -15,6 +15,7 @@ void career_apply_legacy_sparks(CareerState *cs, const VeteranNode *hof_head,
                                 int is_april, StatBlock *out_applied);
 int career_roll_turn_state(const AppContext *app, CareerState *cs, int verbose);
 void career_push_snapshot(const AppContext *app, CareerState *cs, const char *desc);
+void career_replace_snapshot(const AppContext *app, CareerState *cs, const char *desc);
 void career_restore_snapshot(AppContext *app, CareerState *cs, const TurnSnapshotNode *snap);
 void career_preview_training(const CareerState *cs, int fac_idx, TrainingOutcome *out);
 void career_advance_turn_and_snapshot(const AppContext *app, CareerState *cs,

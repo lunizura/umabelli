@@ -291,59 +291,81 @@ void career_apply_legacy_sparks(CareerState *cs, const VeteranNode *hof_head,
     }
 }
 
-void career_push_snapshot(const AppContext *app, CareerState *cs, const char *desc) {
-    TurnSnapshotNode snap;
+static void career_fill_snapshot(const AppContext *app, const CareerState *cs,
+                                 const char *desc, TurnSnapshotNode *snap) {
     const SkillNode *sn;
     int i, f;
 
-    if (cs == NULL) return;
-    memset(&snap, 0, sizeof(snap));
-    snap.turn = cs->turn;
-    snap.stats = cs->stats;
-    snap.stat_caps = cs->stat_caps;
-    snap.energy = cs->energy;
-    snap.mood = (int)cs->mood;
-    snap.skill_pts = cs->skill_pts;
-    snap.fans = cs->fans;
-    snap.charming = cs->charming;
-    snap.night_owl = cs->night_owl;
-    snap.g1_wins = cs->g1_wins;
-    snap.insp1_done = cs->insp1_done;
-    snap.insp2_done = cs->insp2_done;
-    snap.last_rolled_turn = cs->last_rolled_turn;
-    snap.unity = cs->unity;
-    snap.gm = cs->gm;
-    snap.cal_cur_ref = (app != NULL) ? app->cal_cur : NULL;
+    memset(snap, 0, sizeof(*snap));
+    snap->turn = cs->turn;
+    snap->stats = cs->stats;
+    snap->stat_caps = cs->stat_caps;
+    snap->energy = cs->energy;
+    snap->mood = (int)cs->mood;
+    snap->skill_pts = cs->skill_pts;
+    snap->fans = cs->fans;
+    snap->charming = cs->charming;
+    snap->night_owl = cs->night_owl;
+    snap->g1_wins = cs->g1_wins;
+    snap->insp1_done = cs->insp1_done;
+    snap->insp2_done = cs->insp2_done;
+    snap->last_rolled_turn = cs->last_rolled_turn;
+    snap->unity = cs->unity;
+    snap->gm = cs->gm;
+    snap->cal_cur_ref = (app != NULL) ? app->cal_cur : NULL;
 
     for (i = 0; i < 5; i++) {
-        snap.facility_lv[i] = cs->facility_lv[i];
-        snap.facility_cnt[i] = cs->facility_cnt[i];
+        snap->facility_lv[i] = cs->facility_lv[i];
+        snap->facility_cnt[i] = cs->facility_cnt[i];
     }
     for (f = 0; f < 5; f++) {
         for (i = 0; i < SUPPORT_CARD_COUNT; i++) {
-            snap.support_grid[f][i] = cs->support_grid[f][i];
-            snap.support_hint_grid[f][i] = cs->support_hint_grid[f][i];
+            snap->support_grid[f][i] = cs->support_grid[f][i];
+            snap->support_hint_grid[f][i] = cs->support_hint_grid[f][i];
         }
     }
     for (i = 0; i < SUPPORT_CARD_COUNT; i++) {
-        snap.support_bonds[i] = cs->deck[i].bond;
-        snap.support_date_unlocked[i] = cs->deck[i].date_unlocked;
-        snap.support_dates_done[i] = cs->deck[i].dates_done;
+        snap->support_bonds[i] = cs->deck[i].bond;
+        snap->support_date_unlocked[i] = cs->deck[i].date_unlocked;
+        snap->support_dates_done[i] = cs->deck[i].dates_done;
     }
     for (i = 0; i < BUYABLE_SKILL_COUNT; i++) {
-        snap.hint_lv[i] = cs->hint_lv[i];
+        snap->hint_lv[i] = cs->hint_lv[i];
     }
     sn = cs->skills_head;
-    while (sn != NULL && snap.equipped_skill_count < MAX_EQUIPPED_SKILLS) {
-        snap.equipped_skill_ids[snap.equipped_skill_count] = sn->skill.id;
-        snap.equipped_skill_paid_sp[snap.equipped_skill_count] = sn->skill.cost_sp;
-        snap.equipped_skill_count++;
+    while (sn != NULL && snap->equipped_skill_count < MAX_EQUIPPED_SKILLS) {
+        snap->equipped_skill_ids[snap->equipped_skill_count] = sn->skill.id;
+        snap->equipped_skill_paid_sp[snap->equipped_skill_count] = sn->skill.cost_sp;
+        snap->equipped_skill_count++;
         sn = sn->next;
     }
     if (desc != NULL) {
-        snprintf(snap.action_desc, sizeof(snap.action_desc), "%.95s", desc);
+        snprintf(snap->action_desc, sizeof(snap->action_desc), "%.95s", desc);
     }
+}
+
+void career_push_snapshot(const AppContext *app, CareerState *cs, const char *desc) {
+    TurnSnapshotNode snap;
+    if (cs == NULL) return;
+    career_fill_snapshot(app, cs, desc, &snap);
     history_push(&cs->hist_head, &cs->hist_cur, &snap);
+}
+
+void career_replace_snapshot(const AppContext *app, CareerState *cs, const char *desc) {
+    TurnSnapshotNode snap;
+    TurnSnapshotNode *prev;
+    TurnSnapshotNode *next;
+    if (cs == NULL) return;
+    if (cs->hist_cur == NULL) {
+        career_push_snapshot(app, cs, desc);
+        return;
+    }
+    career_fill_snapshot(app, cs, desc, &snap);
+    prev = cs->hist_cur->prev;
+    next = cs->hist_cur->next;
+    *cs->hist_cur = snap;
+    cs->hist_cur->prev = prev;
+    cs->hist_cur->next = next;
 }
 
 void career_restore_snapshot(AppContext *app, CareerState *cs, const TurnSnapshotNode *snap) {
@@ -462,6 +484,11 @@ void career_preview_training(const CareerState *cs, int fac_idx, TrainingOutcome
     double mode_scale;
 
     if (cs == NULL || out == NULL) return;
+    if (fac_idx < 0 || fac_idx >= 5) {
+        memset(out, 0, sizeof(*out));
+        out->prod_rainbow = 1.0;
+        return;
+    }
     sc = scenario_get(cs->scenario_id);
     summer = is_summer_camp_turn(cs);
     lv = summer ? 5 : cs->facility_lv[fac_idx];
@@ -749,13 +776,14 @@ static void execute_recreation(const AppContext *app, CareerState *cs) {
             cs->energy += en_gain;
             if (cs->energy > MAX_ENERGY) cs->energy = MAX_ENERGY;
             if (cs->mood < MOOD_GREAT) cs->mood = (MoodLevel)(cs->mood + 1);
+            /* Date events grant raw stat gains (not training), clamped to scenario caps below. */
             if (sp->type == SUP_TYPE_GROUP) {
-                cs->stats.spd = support_apply_stat_gain(cs->stats.spd, st_gain, cs->stat_caps.spd);
-                cs->stats.sta = support_apply_stat_gain(cs->stats.sta, st_gain, cs->stat_caps.sta);
-                cs->stats.pwr = support_apply_stat_gain(cs->stats.pwr, st_gain, cs->stat_caps.pwr);
+                cs->stats.spd += st_gain;
+                cs->stats.sta += st_gain;
+                cs->stats.pwr += st_gain;
             } else {
-                cs->stats.spd = support_apply_stat_gain(cs->stats.spd, st_gain, cs->stat_caps.spd);
-                cs->stats.wit = support_apply_stat_gain(cs->stats.wit, st_gain / 2, cs->stat_caps.wit);
+                cs->stats.spd += st_gain;
+                cs->stats.wit += st_gain / 2;
             }
             cs->skill_pts += sp_gain;
             cs->deck[idx].dates_done++;
@@ -964,7 +992,9 @@ static void run_career_race_event(AppContext *app, CareerState *cs, int course_i
     if (advance_turn) {
         career_advance_turn_and_snapshot(app, cs, label, 1);
     } else {
-        career_push_snapshot(app, cs, label);
+        /* Fold auto-triggered turn-arrival races (e.g. GM milestones) into the current
+         * turn snapshot so Undo returns cleanly to the previous player decision point. */
+        career_replace_snapshot(app, cs, label);
     }
 }
 
@@ -1006,7 +1036,7 @@ static void run_unity_team_race(const AppContext *app, CareerState *cs, int roun
         snprintf(note, sizeof(note), "Unity Team Race #%d LOSS (%d/5)", round_idx + 1, wins);
     }
     unity_sync_facility_levels(&cs->unity, cs->facility_lv);
-    career_push_snapshot(app, cs, note);
+    career_replace_snapshot(app, cs, note);
     press_enter_to_continue();
 }
 
