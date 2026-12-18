@@ -900,6 +900,8 @@ void format_race_time(double sec, char *out, int out_size) {
     }
     if (sec < 0.0 || sec != sec) {
         sec = 0.0;
+    } else if (sec > 599999.99) {
+        sec = 599999.99;
     }
     total_cs = (int)(sec * 100.0 + 0.5);
     mins = total_cs / 6000;

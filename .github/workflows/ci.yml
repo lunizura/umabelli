@@ -33,6 +33,13 @@ jobs:
           diff -u <(grep -v "export (" /tmp/run1.txt) /tmp/run2.txt
           test -s /tmp/uma.csv
           test -s /tmp/uma.txt
+          expect_rc2() { rc=0; "$@" 2>/dev/null || rc=$?; test "$rc" -eq 2; }
+          expect_rc2 ./umabelli --seed 999999999999999999999 --version
+          expect_rc2 ./umabelli --course 4294967296 --version
+          expect_rc2 ./umabelli --seed " 42" --version
+          expect_rc2 ./umabelli --csv "" --quick-sim
+          expect_rc2 ./umabelli --csv --quick-sim
+          expect_rc2 ./umabelli --csv /tmp/only.csv
 
       - name: Verify Single-File Amalgamation
         run: |

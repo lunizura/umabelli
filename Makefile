@@ -14,11 +14,11 @@ debug:
 	$(CC) -std=c11 -Wall -Wextra -Werror -pedantic -g -O0 -Iinclude $(SRC) -o umabelli
 
 asan:
-	$(CC) -std=c11 -Wall -Wextra -Werror -pedantic -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_engine.c $(ENGINE_SRC) -o test_engine_asan
+	$(CC) -std=c11 -Wall -Wextra -Werror -pedantic -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_engine.c src/hud.c $(ENGINE_SRC) -o test_engine_asan
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./test_engine_asan
 
 test:
-	$(CC) $(CFLAGS) tests/test_engine.c $(ENGINE_SRC) -o test_engine
+	$(CC) $(CFLAGS) tests/test_engine.c src/hud.c $(ENGINE_SRC) -o test_engine
 	./test_engine
 
 amalgamate:

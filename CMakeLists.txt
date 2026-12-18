@@ -36,7 +36,7 @@ umabelli_apply_warnings(umabelli)
 option(UMABELLI_BUILD_TESTS "Build automated engine test suite" ON)
 if(UMABELLI_BUILD_TESTS)
     include(CTest)
-    add_executable(test_engine tests/test_engine.c ${ENGINE_SOURCES})
+    add_executable(test_engine tests/test_engine.c src/hud.c ${ENGINE_SOURCES})
     umabelli_apply_warnings(test_engine)
 
     add_test(NAME engine_unit_tests COMMAND test_engine)

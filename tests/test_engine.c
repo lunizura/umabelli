@@ -1,3 +1,4 @@
+#include "hud.h"
 #include "lists.h"
 #include "math_util.h"
 #include "physics.h"
@@ -335,6 +336,49 @@ static void test_edge_cases_and_serialization(void) {
     /* Out-of-range course_idx clamps safely to 0 */
     simulate_race(cfg, 2, 999, GROUND_FIRM, 0, NULL, NULL, NULL, &r1);
     check(r1.course_idx == 0, "Out-of-range course_idx clamps to 0");
+
+    /* Non-finite and extreme numeric guards (no UB or infinite loop) */
+    {
+        volatile double huge = 1e308;
+        double pos_inf = huge * huge;
+        double nan_v = pos_inf - pos_inf;
+        HudConfig hcfg;
+        RacerState dummy_runner;
+        RaceResult empty_res;
+
+        format_race_time(nan_v, tbuf, (int)sizeof(tbuf));
+        check(strcmp(tbuf, "0:00.00") == 0, "format_race_time(NaN) == 0:00.00");
+        format_race_time(pos_inf, tbuf, (int)sizeof(tbuf));
+        check(tbuf[0] != '\0', "format_race_time(+Inf) clamps without UB");
+        format_race_time(1e30, tbuf, (int)sizeof(tbuf));
+        check(strcmp(tbuf, "9999:59.99") == 0, "format_race_time(1e30) clamps to max");
+
+        check(uma_sqrt(nan_v) == 0.0, "uma_sqrt(NaN) == 0");
+        check(uma_ln(pos_inf) > 1e20, "uma_ln(+Inf) returns without hanging");
+        check(uma_ln(nan_v) < -1e20, "uma_ln(NaN) returns safely");
+        check(uma_exp(nan_v) == 0.0, "uma_exp(NaN) == 0");
+
+        /* Telemetry exporter NULL/empty/bounds guards */
+        memset(&empty_res, 0, sizeof(empty_res));
+        check(telemetry_export_race_csv(NULL, "test_bad.csv") == 0, "CSV rejects NULL res");
+        check(telemetry_export_race_csv(&r1, NULL) == 0, "CSV rejects NULL path");
+        check(telemetry_export_race_csv(&r1, "") == 0, "CSV rejects empty path");
+        check(telemetry_export_report_txt(NULL, "test_bad.txt") == 0, "Report rejects NULL res");
+        check(telemetry_export_report_txt(&empty_res, "test_bad.txt") == 0, "Report rejects 0 runners");
+        check(telemetry_export_report_txt(&r1, "") == 0, "Report rejects empty path");
+
+        /* HUD NULL/bounds guards (must not dereference NULL cfg before check) */
+        hcfg.palette = PAL_PLAIN;
+        hcfg.playback = PLAY_STEP;
+        hcfg.ascii_mode = 1;
+        memset(&dummy_runner, 0, sizeof(dummy_runner));
+        dummy_runner.cfg = &cfg[0];
+        hud_render_race_frame(0, 0.0, NULL, 0, &G1_COURSES[0], NULL, NULL, NULL);
+        hud_render_race_frame(0, 0.0, &dummy_runner, 1, NULL, NULL, NULL, &hcfg);
+        hud_render_race_results(NULL, &r1, NULL);
+        hud_render_race_results(&hcfg, &empty_res, NULL);
+        check(1, "HUD NULL/bounds guards returned without crashing");
+    }
 }
 
 int main(void) {

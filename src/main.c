@@ -5,6 +5,9 @@
 #include "physics.h"
 #include "roster.h"
 #include "telemetry.h"
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -193,11 +196,12 @@ static void print_cli_usage(const char *prog) {
 static int parse_uint_arg(const char *s, unsigned int *out) {
     char *endp = NULL;
     unsigned long v;
-    if (s == NULL || s[0] == '\0' || s[0] == '-') {
+    if (s == NULL || !isdigit((unsigned char)s[0])) {
         return 0;
     }
+    errno = 0;
     v = strtoul(s, &endp, 10);
-    if (endp == NULL || *endp != '\0') {
+    if (errno == ERANGE || endp == NULL || *endp != '\0' || v > (unsigned long)UINT_MAX) {
         return 0;
     }
     *out = (unsigned int)v;
@@ -468,14 +472,14 @@ int main(int argc, char **argv) {
             }
             sims = (int)val;
         } else if (strcmp(arg, "--csv") == 0) {
-            if (i + 1 >= argc) {
-                fprintf(stderr, "Error: --csv requires a file path\n");
+            if (i + 1 >= argc || argv[i + 1][0] == '\0' || argv[i + 1][0] == '-') {
+                fprintf(stderr, "Error: --csv requires a non-empty file path\n");
                 return 2;
             }
             csv_path = argv[++i];
         } else if (strcmp(arg, "--report") == 0) {
-            if (i + 1 >= argc) {
-                fprintf(stderr, "Error: --report requires a file path\n");
+            if (i + 1 >= argc || argv[i + 1][0] == '\0' || argv[i + 1][0] == '-') {
+                fprintf(stderr, "Error: --report requires a non-empty file path\n");
                 return 2;
             }
             report_path = argv[++i];
@@ -487,11 +491,16 @@ int main(int argc, char **argv) {
 
     if (list_courses) {
         cli_list_courses();
-        return 0;
     }
     if (list_roster) {
         cli_list_roster(roster_query);
+    }
+    if (list_courses || list_roster) {
         return 0;
+    }
+    if (!quick_sim && (csv_path != NULL || report_path != NULL)) {
+        fprintf(stderr, "Error: --csv and --report require --quick-sim\n");
+        return 2;
     }
 
     memset(&app, 0, sizeof(app));

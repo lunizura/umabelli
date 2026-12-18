@@ -48,8 +48,11 @@ double uma_ln(double x) {
     double y, y2, term, sum;
     int n;
 
-    if (x <= 0.0) {
+    if (x != x || x <= 0.0) {
         return -1e30;
+    }
+    if (x - x != 0.0) {
+        return 1e30;
     }
     while (x > SQRT2) {
         x *= 0.5;
@@ -77,6 +80,9 @@ double uma_exp(double x) {
     double r, term, sum, scale;
     int i;
 
+    if (x != x) {
+        return 0.0;
+    }
     if (x > 700.0) {
         return 1e300;
     }
@@ -232,6 +238,10 @@ int read_int_range(const char *prompt, int lo, int hi) {
             continue;
         }
         val = strtol(buf, &endp, 10);
+        if (endp == buf) {
+            printf("  [!] Invalid input. Enter an integer in [%d..%d].\n", lo, hi);
+            continue;
+        }
         while (*endp != '\0' && isspace((unsigned char)*endp)) {
             endp++;
         }

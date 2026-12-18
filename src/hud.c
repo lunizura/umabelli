@@ -39,10 +39,10 @@ void hud_init_terminal(HudConfig *cfg) {
             if (!g_win_console_saved) {
                 g_win_orig_out_cp = GetConsoleOutputCP();
                 g_win_orig_in_cp = GetConsoleCP();
+                g_win_orig_out_mode = mode;
+                g_win_orig_mode_valid = 1;
                 g_win_console_saved = 1;
             }
-            g_win_orig_out_mode = mode;
-            g_win_orig_mode_valid = 1;
 
             if (!SetConsoleOutputCP(CP_UTF8)) {
                 cfg->ascii_mode = 1;
@@ -74,6 +74,7 @@ void hud_init_terminal(HudConfig *cfg) {
 void hud_shutdown_terminal(void) {
 #ifdef _WIN32
     if (g_win_console_saved) {
+        fflush(stdout);
         if (g_win_orig_out_cp != 0) {
             SetConsoleOutputCP(g_win_orig_out_cp);
         }
@@ -171,7 +172,8 @@ void hud_print_banner(const HudConfig *cfg, const char *subtitle) {
 }
 
 static void build_hp_bar(double pct, char *out, int out_size, int width, int ascii_mode) {
-    int filled = (int)((pct / 100.0) * (double)width + 0.5);
+    double clamped_pct;
+    int filled;
     int i;
     int pos = 0;
     int stride = ascii_mode ? 1 : 3;
@@ -179,6 +181,13 @@ static void build_hp_bar(double pct, char *out, int out_size, int width, int asc
     if (out == NULL || out_size <= 0) {
         return;
     }
+    if (width < 0) width = 0;
+    if (pct != pct) {
+        clamped_pct = 0.0;
+    } else {
+        clamped_pct = uma_clamp(pct, 0.0, 100.0);
+    }
+    filled = (int)((clamped_pct / 100.0) * (double)width + 0.5);
     if (filled < 0) filled = 0;
     if (filled > width) filled = width;
 
@@ -202,17 +211,20 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
                            const char *event_line, void *userdata) {
     const HudConfig *cfg = (const HudConfig *)userdata;
     char track_canvas[MAX_RUNNERS][TRACK_COLS + 1];
-    const char *vb = vbar(cfg);
+    const char *vb;
     char hp_bar[48];
     char row[128];
     const char *phase_names[4] = { "EARLY-RACE", "MID-RACE", "LATE-RACE", "LAST SPURT" };
     int leader_idx = 0;
+    int phase_idx;
     int i, c;
     double p0_hp_pct;
 
-    if (cfg == NULL || cfg->playback == PLAY_INSTANT || runners == NULL || n_runners <= 0) {
+    if (cfg == NULL || cfg->playback == PLAY_INSTANT || runners == NULL ||
+        n_runners <= 0 || course == NULL || course->distance_m <= 0) {
         return;
     }
+    vb = vbar(cfg);
     if (n_runners > MAX_RUNNERS) {
         n_runners = MAX_RUNNERS;
     }
@@ -226,8 +238,13 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
     /* Render 2D track canvas using pure 1-byte ASCII tokens so column alignment stays exact. */
     for (i = 0; i < n_runners; i++) {
         double frac = runners[i].dist_m / (double)course->distance_m;
-        int col = (int)(frac * (double)(TRACK_COLS - 4));
+        int col;
         char tag = runners[i].cfg->card.name[0];
+        if (frac != frac) {
+            frac = 0.0;
+        }
+        frac = uma_clamp(frac, 0.0, 1.0);
+        col = (int)(frac * (double)(TRACK_COLS - 4));
         if (col < 0) col = 0;
         if (col > TRACK_COLS - 4) col = TRACK_COLS - 4;
         for (c = 0; c < TRACK_COLS; c++) {
@@ -247,10 +264,14 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
         printf("\033[H");
     }
 
+    phase_idx = runners[leader_idx].phase;
+    if (phase_idx < 0) phase_idx = 0;
+    if (phase_idx > 3) phase_idx = 3;
+
     hud_print_box_line(cfg, 'T', 84);
     snprintf(row, sizeof(row), "%-43.43s %4dm %-4s | SIM:%5.1fs | %-10.10s",
              course->name, course->distance_m, surface_name(course->surface),
-             sim_time, phase_names[runners[leader_idx].phase]);
+             sim_time, phase_names[phase_idx]);
     printf("  %s %-80.80s %s\n", vb, row, vb);
     hud_print_box_line(cfg, 'M', 84);
 
@@ -260,17 +281,27 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
                            (runners[i].in_duel ? "DUL" :
                            (runners[i].in_spurt ? "SPT" : style_name(runners[i].cfg->style))));
         int is_p = runners[i].cfg->is_player;
-        printf("  %s %sL%d %c |%.48s| %4.0fm %4.1fm/s %-5.5s      %s %s\n",
+        double disp_dist = (runners[i].dist_m != runners[i].dist_m)
+                           ? 0.0 : uma_clamp(runners[i].dist_m, 0.0, 9999.0);
+        double disp_spd = (runners[i].actual_spd != runners[i].actual_spd)
+                          ? 0.0 : uma_clamp(runners[i].actual_spd, 0.0, 99.9);
+        int dist_i = (int)(disp_dist + 0.5);
+        int spd_t = (int)(disp_spd * 10.0 + 0.5);
+        printf("  %s %sL%d %c |%.48s| %4dm %2d.%dm/s %-5.5s     %s %s\n",
                vb,
                (is_p && cfg->palette != PAL_PLAIN) ? accent_ansi(cfg->palette) : "",
                i + 1, is_p ? '*' : ' ',
-               track_canvas[i], runners[i].dist_m, runners[i].actual_spd, flag,
+               track_canvas[i], dist_i, spd_t / 10, spd_t % 10, flag,
                (is_p && cfg->palette != PAL_PLAIN) ? palette_ansi(cfg->palette) : "",
                vb);
     }
 
     hud_print_box_line(cfg, 'M', 84);
     p0_hp_pct = (runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0;
+    if (p0_hp_pct != p0_hp_pct) {
+        p0_hp_pct = 0.0;
+    }
+    p0_hp_pct = uma_clamp(p0_hp_pct, 0.0, 100.0);
     build_hp_bar(p0_hp_pct, hp_bar, (int)sizeof(hp_bar), 10, cfg->ascii_mode);
     printf("  %s YOU: %-16.16s | HP:[%s] %3.0f%% | MC Win:%5.1f%% Top3:%5.1f%%         %s\n",
            vb, runners[0].cfg->card.name, hp_bar, p0_hp_pct,
@@ -294,11 +325,22 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
 
 void hud_render_race_results(const HudConfig *cfg, const RaceResult *res,
                              const MonteCarloForecast *forecast) {
-    const CourseSpec *course = &G1_COURSES[res->course_idx];
-    const char *vb = vbar(cfg);
-    double lead_time = res->display_times[res->order[0]];
+    const CourseSpec *course;
+    const char *vb;
+    double lead_time;
     char row[128];
+    int cidx;
+    int n_runners;
     int i;
+
+    if (cfg == NULL || res == NULL || res->n_runners <= 0) {
+        return;
+    }
+    cidx = (res->course_idx >= 0 && res->course_idx < COURSE_COUNT) ? res->course_idx : 0;
+    n_runners = (res->n_runners > MAX_RUNNERS) ? MAX_RUNNERS : res->n_runners;
+    course = &G1_COURSES[cidx];
+    vb = vbar(cfg);
+    lead_time = res->display_times[res->order[0]];
 
     hud_apply_palette(cfg);
     hud_print_box_line(cfg, 'T', 84);
@@ -309,7 +351,7 @@ void hud_render_race_results(const HudConfig *cfg, const RaceResult *res,
     hud_print_box_line(cfg, 'M', 84);
     printf("  %s %-80.80s %s\n", vb,
            "Pos | Runner                 | Style | DispTime | Margin  | EndHP | MC Win%", vb);
-    for (i = 0; i < res->n_runners; i++) {
+    for (i = 0; i < n_runners; i++) {
         int idx = res->order[i];
         int is_p = res->configs[idx].is_player;
         const char *rname = res->runner_names[idx][0] ? res->runner_names[idx] : res->configs[idx].card.name;

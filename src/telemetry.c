@@ -94,16 +94,20 @@ int hof_load_from_file(VeteranNode **head, int *next_uid, const char *path) {
 
 int telemetry_export_race_csv(const RaceResult *res, const char *csv_path) {
     FILE *fp;
+    int count;
     int i;
-    if (res == NULL) {
+    if (res == NULL || csv_path == NULL || csv_path[0] == '\0') {
         return 0;
     }
     fp = fopen(csv_path, "w");
     if (fp == NULL) {
         return 0;
     }
+    count = res->sample_count;
+    if (count < 0) count = 0;
+    if (count > MAX_TICK_SAMPLES) count = MAX_TICK_SAMPLES;
     fprintf(fp, "sim_time_sec,phase,distance_m,speed_ms,hp_pct,event_note\n");
-    for (i = 0; i < res->sample_count; i++) {
+    for (i = 0; i < count; i++) {
         const RaceTickSample *s = &res->samples[i];
         fprintf(fp, "%.2f,%d,%.2f,%.2f,%.2f,",
                 s->sim_time, s->phase, s->dist_m, s->speed, s->hp_pct);
@@ -118,20 +122,28 @@ int telemetry_export_report_txt(const RaceResult *res, const char *txt_path) {
     FILE *fp;
     const CourseSpec *course;
     double lead_time;
+    int cidx;
+    int n_runners;
+    int ev_count;
     int i;
-    if (res == NULL) {
+    if (res == NULL || txt_path == NULL || txt_path[0] == '\0' || res->n_runners <= 0) {
         return 0;
     }
     fp = fopen(txt_path, "w");
     if (fp == NULL) {
         return 0;
     }
-    course = &G1_COURSES[res->course_idx];
+    cidx = (res->course_idx >= 0 && res->course_idx < COURSE_COUNT) ? res->course_idx : 0;
+    n_runners = (res->n_runners > MAX_RUNNERS) ? MAX_RUNNERS : res->n_runners;
+    ev_count = res->event_feed_count;
+    if (ev_count < 0) ev_count = 0;
+    if (ev_count > MAX_EVENT_FEED) ev_count = MAX_EVENT_FEED;
+    course = &G1_COURSES[cidx];
     lead_time = res->display_times[res->order[0]];
     fprintf(fp, "UMABELLI FORENSIC RACE TELEMETRY\n");
     fprintf(fp, "Course: %s (%dm %s, %s)\n\n",
             course->name, course->distance_m, surface_name(course->surface), ground_name(res->ground));
-    for (i = 0; i < res->n_runners; i++) {
+    for (i = 0; i < n_runners; i++) {
         int idx = res->order[i];
         char tbuf[16];
         char mbuf[16];
@@ -143,7 +155,7 @@ int telemetry_export_report_txt(const RaceResult *res, const char *txt_path) {
                 tbuf, mbuf, res->end_hp_pct[idx]);
     }
     fprintf(fp, "\nKey Events:\n");
-    for (i = 0; i < res->event_feed_count; i++) {
+    for (i = 0; i < ev_count; i++) {
         fprintf(fp, "- %s\n", res->event_feed[i]);
     }
     fclose(fp);
