@@ -3,6 +3,8 @@
 
 #include "types.h"
 
+void hud_init_terminal(HudConfig *cfg);
+void hud_shutdown_terminal(void);
 void hud_apply_palette(const HudConfig *cfg);
 void hud_reset_color(const HudConfig *cfg);
 void hud_print_banner(const HudConfig *cfg, const char *subtitle);
