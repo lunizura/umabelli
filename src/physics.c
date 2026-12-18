@@ -329,12 +329,11 @@ static void plan_last_spurt(RacerState *r, const CourseSpec *course,
 
 static void push_event_feed(RaceResult *res, char *latest_line, int latest_sz, const char *msg) {
     if (latest_line != NULL && latest_sz > 0) {
-        strncpy(latest_line, msg, (size_t)(latest_sz - 1));
-        latest_line[latest_sz - 1] = '\0';
+        snprintf(latest_line, (size_t)latest_sz, "%.*s", latest_sz - 1, msg);
     }
     if (res != NULL && res->event_feed_count < MAX_EVENT_FEED) {
-        strncpy(res->event_feed[res->event_feed_count], msg, 79);
-        res->event_feed[res->event_feed_count][79] = '\0';
+        snprintf(res->event_feed[res->event_feed_count],
+                 sizeof(res->event_feed[res->event_feed_count]), "%.79s", msg);
         res->event_feed_count++;
     }
 }
@@ -399,8 +398,7 @@ static void apply_skill_effects(RacerState *r, RacerState *all, int n_runners, i
 
     if (r->cfg->is_player || is_unique) {
         snprintf(msg, sizeof(msg), "%s: %s", r->cfg->card.name, sk_name);
-        strncpy(r->last_event, sk_name, sizeof(r->last_event) - 1);
-        r->last_event[sizeof(r->last_event) - 1] = '\0';
+        snprintf(r->last_event, sizeof(r->last_event), "%.63s", sk_name);
         push_event_feed(res, latest_line, latest_sz, msg);
     }
 }
@@ -800,8 +798,7 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
             smp->dist_m = runners[0].dist_m;
             smp->speed = runners[0].actual_spd;
             smp->hp_pct = (runners[0].max_hp > 0.0) ? (runners[0].hp / runners[0].max_hp) * 100.0 : 0.0;
-            strncpy(smp->event_note, runners[0].last_event, sizeof(smp->event_note) - 1);
-            smp->event_note[sizeof(smp->event_note) - 1] = '\0';
+            snprintf(smp->event_note, sizeof(smp->event_note), "%.47s", runners[0].last_event);
             runners[0].last_event[0] = '\0';
         }
 

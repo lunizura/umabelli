@@ -213,6 +213,9 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
     if (cfg == NULL || cfg->playback == PLAY_INSTANT || runners == NULL || n_runners <= 0) {
         return;
     }
+    if (n_runners > MAX_RUNNERS) {
+        n_runners = MAX_RUNNERS;
+    }
 
     for (i = 0; i < n_runners; i++) {
         if (runners[i].dist_m > runners[leader_idx].dist_m) {
@@ -257,13 +260,11 @@ void hud_render_race_frame(int keyframe_idx, double sim_time,
                            (runners[i].in_duel ? "DUL" :
                            (runners[i].in_spurt ? "SPT" : style_name(runners[i].cfg->style))));
         int is_p = runners[i].cfg->is_player;
-        snprintf(row, sizeof(row), "L%d %c |%s| %4.0fm %4.1fm/s %-5.5s",
-                 i + 1, is_p ? '*' : ' ',
-                 track_canvas[i], runners[i].dist_m, runners[i].actual_spd, flag);
-        printf("  %s %s%-80.80s%s %s\n",
+        printf("  %s %sL%d %c |%.48s| %4.0fm %4.1fm/s %-5.5s      %s %s\n",
                vb,
                (is_p && cfg->palette != PAL_PLAIN) ? accent_ansi(cfg->palette) : "",
-               row,
+               i + 1, is_p ? '*' : ' ',
+               track_canvas[i], runners[i].dist_m, runners[i].actual_spd, flag,
                (is_p && cfg->palette != PAL_PLAIN) ? palette_ansi(cfg->palette) : "",
                vb);
     }
