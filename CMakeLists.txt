@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(umabelli VERSION 1.1.0 LANGUAGES C)
+project(umabelli VERSION 1.2.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -9,13 +9,15 @@ set(ENGINE_SOURCES
     src/math_util.c
     src/roster.c
     src/lists.c
+    src/support.c
+    src/scenario.c
     src/physics.c
     src/telemetry.c
+    src/career.c
 )
 
 set(APP_SOURCES
     src/main.c
-    src/career.c
     src/hud.c
     ${ENGINE_SOURCES}
 )

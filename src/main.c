@@ -4,6 +4,8 @@
 #include "math_util.h"
 #include "physics.h"
 #include "roster.h"
+#include "scenario.h"
+#include "support.h"
 #include "telemetry.h"
 #include <ctype.h>
 #include <errno.h>
@@ -13,7 +15,7 @@
 #include <string.h>
 #include <time.h>
 
-#define UMABELLI_VERSION "1.1.0"
+#define UMABELLI_VERSION "1.2.0"
 
 static void menu_calendar_manager(AppContext *app) {
     int choice;
@@ -184,6 +186,8 @@ static void print_cli_usage(const char *prog) {
     printf("Headless & Inspection Options:\n");
     printf("      --list-courses         List all %d real JRA/NAR G1 courses and exit\n", COURSE_COUNT);
     printf("      --list-roster [query]  List all %d Global Umas (optionally filtered) and exit\n", ROSTER_COUNT);
+    printf("      --list-supports [q]    List all %d Support Cards (optionally filtered) and exit\n", SUPPORT_CATALOG_COUNT);
+    printf("      --list-scenarios       List all %d playable training scenarios and exit\n", SCENARIO_COUNT);
     printf("      --quick-sim            Run a headless exhibition race + Monte Carlo forecast\n");
     printf("      --course <0..%d>       Course index for --quick-sim (default: 11, Arima Kinen)\n", COURSE_COUNT - 1);
     printf("      --ground <cond>        firm | good | soft | heavy (default: firm)\n");
@@ -389,7 +393,10 @@ int main(int argc, char **argv) {
     int quick_sim = 0;
     int list_courses = 0;
     int list_roster = 0;
+    int list_supports = 0;
+    int list_scenarios = 0;
     const char *roster_query = NULL;
+    const char *support_query = NULL;
     int course_idx = 11; /* Arima Kinen (Nakayama 2500m Turf) */
     GroundCondition ground = GROUND_FIRM;
     int uma_id = 100701; /* Gold Ship */
@@ -410,8 +417,8 @@ int main(int argc, char **argv) {
             print_cli_usage(argv[0]);
             return 0;
         } else if (strcmp(arg, "-v") == 0 || strcmp(arg, "--version") == 0) {
-            printf("umabelli %s (ISO C11, %d Global Umas, %d G1 Courses)\n",
-                   UMABELLI_VERSION, ROSTER_COUNT, COURSE_COUNT);
+            printf("umabelli %s (ISO C11, %d Global Umas, %d Supports, %d Scenarios, %d G1 Courses)\n",
+                   UMABELLI_VERSION, ROSTER_COUNT, SUPPORT_CATALOG_COUNT, SCENARIO_COUNT, COURSE_COUNT);
             return 0;
         } else if (strcmp(arg, "--ascii") == 0) {
             has_ascii_override = 1;
@@ -443,6 +450,13 @@ int main(int argc, char **argv) {
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 roster_query = argv[++i];
             }
+        } else if (strcmp(arg, "--list-supports") == 0) {
+            list_supports = 1;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                support_query = argv[++i];
+            }
+        } else if (strcmp(arg, "--list-scenarios") == 0) {
+            list_scenarios = 1;
         } else if (strcmp(arg, "--quick-sim") == 0) {
             quick_sim = 1;
         } else if (strcmp(arg, "--course") == 0) {
@@ -495,7 +509,13 @@ int main(int argc, char **argv) {
     if (list_roster) {
         cli_list_roster(roster_query);
     }
-    if (list_courses || list_roster) {
+    if (list_supports) {
+        support_list_catalog_cli(support_query);
+    }
+    if (list_scenarios) {
+        scenario_list_cli();
+    }
+    if (list_courses || list_roster || list_supports || list_scenarios) {
         return 0;
     }
     if (!quick_sim && (csv_path != NULL || report_path != NULL)) {
@@ -537,20 +557,21 @@ int main(int argc, char **argv) {
     }
 
     do {
-        hud_print_banner(&app.hud, "118 Global Umas | 14 G1 Courses | Monte Carlo N=200 | Pure ISO C11");
-        printf("  [1] Start New URA Career (Quick 18-Turn / Full 78-Turn)\n");
+        hud_print_banner(&app.hud, "118 Umas | 22 Supports | 3 Scenarios | 14 G1 Courses | Pure ISO C11");
+        printf("  [1] Start New Career (URA Finals / Unity Cup / Grandmasters)\n");
         printf("  [2] Quick G1 Exhibition Race (Instant Monte Carlo + Track Sim)\n");
         printf("  [3] Browse 118 Global Umas & Custom Creator\n");
         printf("  [4] G1 Race Calendar Manager (Circular Linked List)\n");
         printf("  [5] Hall of Fame & 3-Gen Pedigree (SLL + Recursive MergeSort)\n");
         printf("  [6] Export Last Race Forensic Telemetry (CSV / TXT)\n");
         printf("  [7] HUD Settings (Palette / Playback / ASCII Fallback)\n");
+        printf("  [8] Browse Support Card Catalog (%d Cards: SSR / SR / R)\n", SUPPORT_CATALOG_COUNT);
         printf("  [0] Exit\n");
 
-        choice = read_int_range("\n  Select Menu [0..7]: ", 0, 7);
+        choice = read_int_range("\n  Select Menu [0..8]: ", 0, 8);
         switch (choice) {
             case 1:
-                run_ura_career_session(&app);
+                run_career_session(&app);
                 break;
             case 2:
                 run_exhibition_race_wizard(&app);
@@ -577,6 +598,23 @@ int main(int argc, char **argv) {
             case 7:
                 menu_hud_settings(&app.hud);
                 break;
+            case 8: {
+                int cidx = -1;
+                if (support_browse_and_pick(&cidx)) {
+                    const SupportCardSpec *sp = &SUPPORT_CATALOG[cidx];
+                    printf("  [%s %s] %s %s (Lv.%d-%d)\n",
+                           support_rarity_name(sp->rarity), support_type_name(sp->type),
+                           sp->name, sp->title,
+                           support_rarity_min_level(sp->rarity),
+                           support_rarity_max_level(sp->rarity));
+                    printf("  MLB: FB %d%% | TE %d%% | Mood %d%% | SP %d | Race %d%% | Fan %d%%\n",
+                           sp->friend_bonus, sp->train_eff, sp->mood_eff,
+                           sp->spec_prio, sp->race_bonus, sp->fan_bonus);
+                    printf("  Unique: %s\n", sp->uniq_desc);
+                    press_enter_to_continue();
+                }
+                break;
+            }
             case 0:
                 break;
         }

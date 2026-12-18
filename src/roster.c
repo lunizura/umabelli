@@ -428,15 +428,6 @@ const BuyableSkill BUYABLE_SKILLS[BUYABLE_SKILL_COUNT] = {
     { 24, "Lone Wolf",              70, 0, 1, EFF_NONE,        40.00,  0.0, 0 }
 };
 
-const SupportCard PRESET_SUPPORTS[SUPPORT_CARD_COUNT] = {
-    { "Kitasan Black [SSR]", 0, 1.25, 65 },
-    { "Super Creek [SSR]",   1, 1.20, 65 },
-    { "Vodka [SSR]",         2, 1.20, 65 },
-    { "Haru Urara [SSR]",    3, 1.20, 60 },
-    { "Fine Motion [SSR]",   4, 1.25, 65 },
-    { "Biko Pegasus [SSR]",  0, 1.20, 60 }
-};
-
 int aptitude_rank_value(char grade) {
     switch (grade) {
         case 'S': return 7;

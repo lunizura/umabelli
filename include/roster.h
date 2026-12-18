@@ -6,7 +6,6 @@
 extern const UmaCard GLOBAL_ROSTER[ROSTER_COUNT];
 extern const CourseSpec G1_COURSES[COURSE_COUNT];
 extern const BuyableSkill BUYABLE_SKILLS[BUYABLE_SKILL_COUNT];
-extern const SupportCard PRESET_SUPPORTS[SUPPORT_CARD_COUNT];
 
 int roster_find_index_by_id(int id);
 const UmaCard *roster_find_by_id(int id);

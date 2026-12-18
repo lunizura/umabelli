@@ -2,8 +2,8 @@ CC ?= gcc
 OPT ?= -O2
 CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic $(OPT) -Iinclude
 
-ENGINE_SRC = src/math_util.c src/roster.c src/lists.c src/physics.c src/telemetry.c
-SRC = src/main.c src/career.c src/hud.c $(ENGINE_SRC)
+ENGINE_SRC = src/math_util.c src/roster.c src/lists.c src/support.c src/scenario.c src/physics.c src/telemetry.c src/career.c
+SRC = src/main.c src/hud.c $(ENGINE_SRC)
 
 all: umabelli
 

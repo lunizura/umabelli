@@ -10,6 +10,8 @@
 #include "math_util.h"
 #include "physics.h"
 #include "roster.h"
+#include "scenario.h"
+#include "support.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -375,44 +377,161 @@ void hud_render_race_results(const HudConfig *cfg, const RaceResult *res,
     hud_reset_color(cfg);
 }
 
+static int hud_is_summer_camp(const CareerState *cs) {
+    if (cs->max_turns == CAREER_QUICK_TURNS) {
+        return (cs->turn == 8 || cs->turn == 14);
+    }
+    return (cs->turn >= 37 && cs->turn <= 40) || (cs->turn >= 61 && cs->turn <= 64);
+}
+
 void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
-    const char *vb = vbar(cfg);
+    const ScenarioSpec *sc;
+    const char *vb;
     char en_bar[48];
-    char linebuf[128];
+    char linebuf[160];
+    int summer;
+    int lv6_active;
+    int byerley_active;
     int f, s;
+
+    if (cfg == NULL || cs == NULL) {
+        return;
+    }
+    sc = scenario_get(cs->scenario_id);
+    vb = vbar(cfg);
+    summer = hud_is_summer_camp(cs);
+    lv6_active = (cs->scenario_id == SCEN_GRANDMASTERS && cs->gm.active_wisdom == GM_DARLEY);
+    byerley_active = (cs->scenario_id == SCEN_GRANDMASTERS && cs->gm.active_wisdom == GM_BYERLEY);
 
     build_hp_bar((double)cs->energy, en_bar, (int)sizeof(en_bar), 10, cfg->ascii_mode);
     hud_apply_palette(cfg);
     hud_print_box_line(cfg, 'T', 84);
-    snprintf(linebuf, sizeof(linebuf), "URA CAREER [%2d/%2d] | %-20.20s %-24.24s | G1:%2d",
-             cs->turn, cs->max_turns, cs->trainee.name, cs->trainee.title, cs->g1_wins);
+    snprintf(linebuf, sizeof(linebuf), "%-5s [%2d/%2d]%s | %-18.18s %-20.20s | G1:%2d | Fans:%d",
+             sc->short_name, cs->turn, cs->max_turns, summer ? " SUM" : "",
+             cs->trainee.name, cs->trainee.title, cs->g1_wins, cs->fans);
     printf("  %s %-80.80s %s\n", vb, linebuf, vb);
-    snprintf(linebuf, sizeof(linebuf), "SPD:%4d STA:%4d PWR:%4d GUT:%4d WIT:%4d | SP:%4d | MOOD: %-6s",
+    snprintf(linebuf, sizeof(linebuf),
+             "SPD:%4d STA:%4d PWR:%4d GUT:%4d WIT:%4d | SP:%4d | MOOD: %-6s",
              cs->stats.spd, cs->stats.sta, cs->stats.pwr, cs->stats.gut, cs->stats.wit,
              cs->skill_pts, mood_name(cs->mood));
     printf("  %s %-80.80s %s\n", vb, linebuf, vb);
-    printf("  %s ENERGY:[%s] %3d/100%-12.12s                                          %s\n",
-           vb, en_bar, cs->energy, cs->night_owl ? " [NIGHT OWL]" : "", vb);
+    snprintf(linebuf, sizeof(linebuf),
+             "CAPS %4d/%4d/%4d/%4d/%4d | RaceBonus:+%d%% | FanBonus:+%d%%",
+             cs->stat_caps.spd, cs->stat_caps.sta, cs->stat_caps.pwr,
+             cs->stat_caps.gut, cs->stat_caps.wit,
+             support_deck_race_bonus(cs->deck, cs->skills_head,
+                 lv6_active ? 35 : 0),
+             support_deck_fan_bonus(cs->deck));
+    printf("  %s %-80.80s %s\n", vb, linebuf, vb);
+    printf("  %s ENERGY:[%s] %3d/100%-12.12s%-10.10s                                %s\n",
+           vb, en_bar, cs->energy,
+           cs->night_owl ? " [NIGHT OWL]" : "",
+           cs->charming ? " [CHARMING]" : "", vb);
+
+    if (cs->scenario_id == SCEN_UNITY_CUP) {
+        int avg = unity_overall_team_avg(&cs->unity);
+        snprintf(linebuf, sizeof(linebuf),
+                 "UNITY TEAM: Rank %c (Avg %3d) | Gauge:%3d/100 | Bursts:%d | Wins:%d/5%s",
+                 unity_team_rank_letter(avg), avg, cs->unity.burst_gauge,
+                 cs->unity.spirit_burst_count, cs->unity.team_wins,
+                 cs->unity.extreme_burst_mode ? " [EXTREME]" : "");
+        printf("  %s %-80.80s %s\n", vb, linebuf, vb);
+    } else if (cs->scenario_id == SCEN_GRANDMASTERS) {
+        const char *w_label = "Collecting";
+        if (cs->gm.active_wisdom != GM_NONE) {
+            w_label = gm_goddess_name(cs->gm.active_wisdom);
+        } else if (cs->gm.wisdom_ready != GM_NONE) {
+            w_label = "READY! [14] Activate";
+        }
+        snprintf(linebuf, sizeof(linebuf),
+                 "TABLET [%c%c%c%c|%c%c%c%c] (%d/8) | Ins R%d B%d Y%d | %-26.26s",
+                 gm_goddess_char(cs->gm.tablet[0]), gm_goddess_char(cs->gm.tablet[1]),
+                 gm_goddess_char(cs->gm.tablet[2]), gm_goddess_char(cs->gm.tablet[3]),
+                 gm_goddess_char(cs->gm.tablet[4]), gm_goddess_char(cs->gm.tablet[5]),
+                 gm_goddess_char(cs->gm.tablet[6]), gm_goddess_char(cs->gm.tablet[7]),
+                 cs->gm.tablet_count,
+                 cs->gm.insight_lv[0], cs->gm.insight_lv[1], cs->gm.insight_lv[2],
+                 w_label);
+        printf("  %s %-80.80s %s\n", vb, linebuf, vb);
+    }
+
     hud_print_box_line(cfg, 'M', 84);
-    printf("  %s %-80.80s %s\n", vb, "2D SUPPORT MATRIX (Facility x 6 Support Cards)", vb);
+    printf("  %s %-80.80s %s\n", vb,
+           "SUPPORT MATRIX (*C#=Rainbow, !=Hint, F=Friend, G=Group, max 5/fac)", vb);
     for (f = 0; f < 5; f++) {
         int card_cnt = 0;
         int rainbow = 0;
-        char slots[48];
-        int pos = 0;
+        int any_hint = 0;
+        int disp_lv = summer ? 5 : cs->facility_lv[f];
+        char lv_buf[8];
+        char slots[128];
+        char scen_tag[16];
+        char badge[16];
+        size_t pos = 0;
         slots[0] = '\0';
+        scen_tag[0] = '\0';
+
         for (s = 0; s < SUPPORT_CARD_COUNT; s++) {
             if (cs->support_grid[f][s] > 0) {
-                int is_rb = (cs->deck[s].specialty_stat == f && cs->deck[s].bond >= 80);
+                const SupportCardSpec *sp = support_slot_spec(&cs->deck[s]);
+                int is_rb = 0;
+                int is_hint = (cs->support_hint_grid[f][s] > 0);
+                const char *role = "";
+                if (sp != NULL) {
+                    if (byerley_active ||
+                        ((int)sp->type == f && cs->deck[s].bond >= 80) ||
+                        (sp->type == SUP_TYPE_GROUP && cs->deck[s].bond >= 80)) {
+                        is_rb = 1;
+                    }
+                    if (sp->type == SUP_TYPE_FRIEND) role = "F";
+                    else if (sp->type == SUP_TYPE_GROUP) role = "G";
+                }
                 card_cnt++;
                 if (is_rb) rainbow = 1;
-                pos += snprintf(slots + pos, sizeof(slots) - (size_t)pos, "%sC%d%s ",
-                                is_rb ? "*" : "", s + 1, is_rb ? "*" : "");
+                if (is_hint) any_hint = 1;
+                if (pos < sizeof(slots) - 1) {
+                    int n = snprintf(slots + pos, sizeof(slots) - pos, "%sC%d%s%s%s ",
+                                     is_rb ? "*" : "", s + 1, role,
+                                     is_hint ? "!" : "", is_rb ? "*" : "");
+                    if (n > 0) {
+                        pos += (size_t)n;
+                        if (pos >= sizeof(slots)) {
+                            pos = sizeof(slots) - 1;
+                        }
+                    }
+                }
             }
         }
-        snprintf(linebuf, sizeof(linebuf), "[%d] %-3s Lv.%d (%d cards) %-9s | %-38.38s",
-                 f + 1, stat_name(f), cs->facility_lv[f], card_cnt,
-                 rainbow ? "[RAINBOW]" : "",
+
+        if (lv6_active) {
+            snprintf(lv_buf, sizeof(lv_buf), "Lv5+");
+        } else {
+            snprintf(lv_buf, sizeof(lv_buf), "Lv.%d", disp_lv);
+        }
+
+        if (cs->scenario_id == SCEN_UNITY_CUP) {
+            if (cs->unity.spirit_burst_ready[f]) {
+                snprintf(scen_tag, sizeof(scen_tag), "[BURST!]");
+            } else if (cs->unity.spirit_flame[f] > 0) {
+                snprintf(scen_tag, sizeof(scen_tag), "[FLM x%d]", cs->unity.spirit_flame[f]);
+            }
+        } else if (cs->scenario_id == SCEN_GRANDMASTERS) {
+            snprintf(scen_tag, sizeof(scen_tag), "[Frag:%c]",
+                     gm_goddess_char(cs->gm.fac_fragment[f]));
+        }
+
+        if (rainbow && any_hint) {
+            snprintf(badge, sizeof(badge), "[RNBW!]");
+        } else if (rainbow) {
+            snprintf(badge, sizeof(badge), "[RAINBOW]");
+        } else if (any_hint) {
+            snprintf(badge, sizeof(badge), "[HINT]");
+        } else {
+            badge[0] = '\0';
+        }
+
+        snprintf(linebuf, sizeof(linebuf), "[%d] %-3s %-4s (%d) %-9s %-8s | %-38.38s",
+                 f + 1, stat_name(f), lv_buf, card_cnt, badge, scen_tag,
                  slots[0] ? slots : "(empty)");
         printf("  %s %-80.80s %s\n", vb, linebuf, vb);
     }

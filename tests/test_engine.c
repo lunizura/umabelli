@@ -1,8 +1,11 @@
+#include "career.h"
 #include "hud.h"
 #include "lists.h"
 #include "math_util.h"
 #include "physics.h"
 #include "roster.h"
+#include "scenario.h"
+#include "support.h"
 #include "telemetry.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -381,6 +384,396 @@ static void test_edge_cases_and_serialization(void) {
     }
 }
 
+static void test_support_card_system(void) {
+    int i, j, t;
+    SupportSlot deck[SUPPORT_CARD_COUNT];
+    SupportEffStats eff;
+    TrainingOutcome out;
+    char err[128];
+    int grid[5][SUPPORT_CARD_COUNT];
+    int hgrid[5][SUPPORT_CARD_COUNT];
+    int growth_zero[5] = { 0, 0, 0, 0, 0 };
+    int growth_20[5] = { 20, 0, 0, 0, 0 };
+    SkillNode *sk_head = NULL;
+    SkillNode *sk_tail = NULL;
+
+    check(SUPPORT_CATALOG_COUNT == 22, "SUPPORT_CATALOG_COUNT == 22");
+    check(support_rarity_min_level(SUP_RARITY_R) == 20 && support_rarity_max_level(SUP_RARITY_R) == 40,
+          "R level range 20..40");
+    check(support_rarity_min_level(SUP_RARITY_SR) == 25 && support_rarity_max_level(SUP_RARITY_SR) == 45,
+          "SR level range 25..45");
+    check(support_rarity_min_level(SUP_RARITY_SSR) == 30 && support_rarity_max_level(SUP_RARITY_SSR) == 50,
+          "SSR level range 30..50");
+
+    for (i = 0; i < SUPPORT_CATALOG_COUNT; i++) {
+        const SupportCardSpec *sp = &SUPPORT_CATALOG[i];
+        check(sp->id > 0 && sp->char_id > 0, "support card valid id/char_id");
+        for (j = i + 1; j < SUPPORT_CATALOG_COUNT; j++) {
+            check(sp->id != SUPPORT_CATALOG[j].id, "support card unique id");
+        }
+        for (j = 0; j < SUPPORT_MAX_HINTS; j++) {
+            if (sp->hint_skill_ids[j] > 0) {
+                check(find_buyable_skill_by_id(sp->hint_skill_ids[j]) != NULL,
+                      "support hint skill id exists");
+            }
+        }
+    }
+
+    /* Deck validation & duplicate char_id rules */
+    support_build_default_deck(deck, 100701, SCEN_URA); /* Gold Ship */
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 1, "valid default deck for Gold Ship");
+    check(support_deck_validate(deck, 999901, err, sizeof(err)) == 1, "valid default deck for custom uma 999901");
+    check(support_deck_validate(deck, 106801, err, sizeof(err)) == 0, "rejects trainee Kitasan Black duplicate");
+    check(support_deck_validate(deck, 106802, err, sizeof(err)) == 0, "rejects alt trainee Kitasan Black duplicate");
+
+    /* Default deck auto-swaps around trainee conflicts */
+    support_build_default_deck(deck, 106801, SCEN_URA);
+    check(support_deck_validate(deck, 106801, err, sizeof(err)) == 1, "default deck avoids Kitasan trainee conflict");
+    support_build_default_deck(deck, 104501, SCEN_UNITY_CUP);
+    check(support_deck_validate(deck, 104501, err, sizeof(err)) == 1, "default deck avoids Super Creek conflict");
+
+    /* Rejects duplicate char_id across different rarities (SSR + R) */
+    support_build_default_deck(deck, 100701, SCEN_URA);
+    deck[1].catalog_idx = 21; /* R Kitasan Black alongside SSR Kitasan Black */
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 0, "rejects SSR + R Kitasan Black duplicate");
+    deck[1].catalog_idx = 8;  /* SSR Riko */
+    deck[2].catalog_idx = 20; /* R Riko */
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 0, "rejects SSR + R Riko duplicate");
+    deck[1].catalog_idx = -1;
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 0, "rejects negative catalog_idx");
+    deck[1].catalog_idx = 99;
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 0, "rejects out-of-range catalog_idx");
+    support_build_default_deck(deck, 100701, SCEN_URA);
+    deck[0].limit_break = 5;
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 0, "rejects limit_break > 4");
+    deck[0].limit_break = -1;
+    check(support_deck_validate(deck, 100701, err, sizeof(err)) == 0, "rejects limit_break < 0");
+
+    /* Same-card unique stacking & exact MLB numbers */
+    support_build_default_deck(deck, 100701, SCEN_URA);
+    support_calc_effective(&deck[0], NULL, 0, &eff); /* MLB Kitasan Black */
+    check(eff.train_eff + eff.uniq_train_eff == 15, "Kitasan TE additive 10+5=15%");
+    check(uma_fabs(support_specialty_weight(&SUPPORT_CATALOG[0], &eff) - 216.0) < 1e-6,
+          "Kitasan SP weight (100+80)*1.20 = 216");
+    support_calc_effective(&deck[2], NULL, 0, &eff); /* MLB Super Creek */
+    check(uma_fabs((1.0 + eff.friend_bonus / 100.0) * (1.0 + eff.uniq_friend_bonus / 100.0) - 1.375) < 1e-6,
+          "Super Creek FB multiplicative 1.25*1.10 = 1.375");
+    support_calc_effective(&deck[4], NULL, 0, &eff); /* MLB Fine Motion */
+    check(uma_fabs((1.0 + eff.friend_bonus / 100.0) * (1.0 + eff.uniq_friend_bonus / 100.0) - 1.375) < 1e-6,
+          "Fine Motion FB multiplicative 1.25*1.10 = 1.375");
+    check(eff.init_bond == 15, "Fine Motion init bond 15 from unique");
+
+    /* Conditional unique: Mejiro Ramonu (+4% TE per Speed skill, max +20%) */
+    {
+        SupportSlot ram;
+        memset(&ram, 0, sizeof(ram));
+        ram.catalog_idx = 6; ram.limit_break = 4; ram.level = 50;
+        support_calc_effective(&ram, sk_head, 0, &eff);
+        check(eff.uniq_train_eff == 0, "Ramonu +0% TE with 0 speed skills");
+        skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[3]);  /* EFF_TGT_SPD */
+        skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[4]);  /* EFF_TGT_SPD */
+        skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[0]);  /* EFF_REC_HP (not speed) */
+        support_calc_effective(&ram, sk_head, 0, &eff);
+        check(eff.uniq_train_eff == 8, "Ramonu +8% TE with 2 speed skills (ignores recovery)");
+        skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[11]); /* EFF_TGT_SPD */
+        skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[12]); /* EFF_TGT_SPD */
+        skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[15]); /* EFF_TGT_SPD */
+        skill_deck_insert(&sk_head, &sk_tail, &BUYABLE_SKILLS[16]); /* EFF_TGT_SPD (6th) */
+        support_calc_effective(&ram, sk_head, 0, &eff);
+        check(eff.uniq_train_eff == 20, "Ramonu caps at +20% TE with 6 speed skills");
+        skill_deck_free(&sk_head, &sk_tail);
+    }
+
+    /* Conditional unique: Light Hello (+30% ECR only during friendship) */
+    {
+        SupportSlot lh;
+        memset(&lh, 0, sizeof(lh));
+        lh.catalog_idx = 9; lh.limit_break = 4; lh.level = 50;
+        support_calc_effective(&lh, NULL, 0, &eff);
+        check(eff.ecr == 10, "Light Hello 10% ECR outside friendship");
+        support_calc_effective(&lh, NULL, 1, &eff);
+        check(eff.ecr == 40, "Light Hello 40% ECR during friendship");
+    }
+
+    /* Conditional unique: Progenitors (+10% FB, +15% Mood, +1 SP only when bond == 100) */
+    {
+        SupportSlot pg;
+        memset(&pg, 0, sizeof(pg));
+        pg.catalog_idx = 10; pg.limit_break = 4; pg.level = 50; pg.bond = 99;
+        support_calc_effective(&pg, NULL, 0, &eff);
+        check(eff.uniq_friend_bonus == 0 && eff.mood_eff == 0 && eff.sp_bonus == 0,
+              "Progenitors unique inactive at bond 99");
+        pg.bond = 100;
+        support_calc_effective(&pg, NULL, 0, &eff);
+        check(eff.uniq_friend_bonus == 10 && eff.mood_eff == 15 && eff.sp_bonus == 1,
+              "Progenitors unique active at bond 100");
+    }
+
+    /* Exact training formula + SP bonus + failure protection + ECR + Wit recovery */
+    {
+        const int (*cgrid)[SUPPORT_CARD_COUNT] = (const int (*)[SUPPORT_CARD_COUNT])grid;
+        const int *ura_spd1 = scenario_training_row(scenario_get(SCEN_URA), 0, 1, 0);
+        const int *ura_wit1 = scenario_training_row(scenario_get(SCEN_URA), 4, 1, 0);
+        memset(grid, 0, sizeof(grid));
+        /* Place MLB Kitasan (slot 0, bond 80 -> rainbow) on Speed */
+        deck[0].bond = 80;
+        grid[0][0] = 1;
+        /* Base SPD=11, PWR=6+1=7, SP=4, EN=-21.
+         * Great mood (+0.20 * 1.30 = 0.26 -> 1.26), FB=1.25, TE=1.15, N=1 (1.05), Growth=1.20 (SPD).
+         * SPD: 11 * 1.25 * 1.26 * 1.15 * 1.05 * 1.20 = 25.111... -> 25
+         * SP:  4 * 1.25 * 1.26 * 1.15 * 1.05 = 7.607... -> 7
+         */
+        support_calc_training(deck, cgrid, NULL, 0, ura_spd1, growth_20, 0.20, 1.0, 20, 0, 0, 0, 0, &out);
+        check(out.rainbow_count == 1 && out.stat_gain[0] == 25, "Exact training SPD gain with Kitasan rainbow");
+        check(out.sp_gain == 7, "SP gain receives training multipliers");
+
+        /* Failure protection & ECR with Tazuna (slot 5: FP 30+10=40, ECR 25+5=30) */
+        grid[0][5] = 1;
+        support_calc_training(deck, cgrid, NULL, 0, ura_spd1, growth_zero, 0.0, 1.0, 35, 0, 0, 0, 0, &out);
+        /* 35 - floor(35 * 40 / 100) = 35 - 14 = 21 */
+        check(out.final_fail_pct == 21, "Failure protection exact integer floor");
+        /* 21 * (100 - 30) / 100 = 14 -> -14 EN */
+        check(out.energy_delta == -14, "ECR exact integer reduction on non-Wit");
+
+        /* Wit friendship recovery: Fine Motion (slot 4, bond 80, wit_friend_rec=5) -> +5 + 5 = +10 EN */
+        memset(grid, 0, sizeof(grid));
+        deck[4].bond = 80;
+        grid[4][4] = 1;
+        support_calc_training(deck, cgrid, NULL, 4, ura_wit1, growth_zero, 0.0, 1.0, 0, 0, 0, 0, 0, &out);
+        check(out.energy_delta == 10, "Wit friendship recovery adds +5 EN");
+
+        /* Single-training cap: 100 standard, 280 quick */
+        {
+            int huge_row[7] = { 90, 0, 0, 0, 0, 90, -20 };
+            memset(grid, 0, sizeof(grid));
+            grid[0][0] = 1;
+            support_calc_training(deck, cgrid, NULL, 0, huge_row, growth_20, 0.20, 1.0, 0, 0, 0, 0, 0, &out);
+            check(out.stat_gain[0] == 100, "Standard single-training cap == 100");
+            support_calc_training(deck, cgrid, NULL, 0, huge_row, growth_20, 0.20, 2.8, 0, 0, 0, 0, 0, &out);
+            check(out.stat_gain[0] == 280, "Quick mode single-training cap scales to 280");
+        }
+    }
+
+    /* Over-1200 halving & clamping */
+    check(support_apply_stat_gain(500, 25, 1400) == 525, "Below 1200 unchanged");
+    check(support_apply_stat_gain(1190, 30, 1400) == 1210, "Crossing 1200 halves overflow");
+    check(support_apply_stat_gain(1250, 31, 1400) == 1265, "Above 1200 halves rounded down");
+    check(support_apply_stat_gain(1395, 40, 1400) == 1400, "Clamps at scenario cap");
+    check(support_apply_stat_gain(1995, 40, 2500) == 2000, "Clamps at STAT_HARD_CAP 2000");
+    check(support_apply_stat_gain(1250, -10, 1400) == 1240, "Negative penalty not halved");
+
+    /* Placement invariants & Kitasan Black Speed rate (~32.43%) */
+    {
+        int kita_spd = 0;
+        int max_per_fac = 0;
+        int trials = 3000;
+        support_build_default_deck(deck, 100701, SCEN_URA);
+        uma_rng_seed(2026u);
+        for (t = 0; t < trials; t++) {
+            int f;
+            support_roll_placement(deck, grid, hgrid, 0);
+            if (grid[0][0]) kita_spd++;
+            for (f = 0; f < 5; f++) {
+                int cnt = 0;
+                for (i = 0; i < SUPPORT_CARD_COUNT; i++) cnt += grid[f][i];
+                if (cnt > max_per_fac) max_per_fac = cnt;
+            }
+        }
+        check(max_per_fac <= SUPPORT_MAX_PER_FAC, "Placement never exceeds 5 cards per facility");
+        check(kita_spd >= 840 && kita_spd <= 1110, "MLB Kitasan Speed placement rate near 32.43%");
+    }
+
+    /* Hints, bond, and Race Bonus vs Fan Bonus separation */
+    check(support_hint_discount_pct(0) == 0 && support_hint_discount_pct(1) == 10 &&
+          support_hint_discount_pct(2) == 20 && support_hint_discount_pct(3) == 30 &&
+          support_hint_discount_pct(4) == 35 && support_hint_discount_pct(5) == 40,
+          "Hint discounts 0/10/20/30/35/40%");
+    check(support_discounted_cost(180, 5) == 108, "180 SP skill with Lv5 hint costs 108 SP");
+    check(support_bond_gain(0, 0) == 7 && support_bond_gain(1, 0) == 12 &&
+          support_bond_gain(1, 1) == 14, "Bond gain +7 / +12 hint / +14 hint+Charming");
+    check(support_apply_race_bonus(100, 35) == 135, "Race bonus applies to stats/SP");
+    check(support_apply_fan_bonus(10000, 50) == 15000, "Fan bonus applies to fans");
+}
+
+static void test_scenario_mechanics(void) {
+    const ScenarioSpec *ura = scenario_get(SCEN_URA);
+    const ScenarioSpec *uni = scenario_get(SCEN_UNITY_CUP);
+    const ScenarioSpec *gm = scenario_get(SCEN_GRANDMASTERS);
+    GrandmastersState gms;
+    int energy = 70;
+    MoodLevel mood = MOOD_BAD;
+    int was_tie = 0;
+    int i;
+
+    check(ura->base_caps.spd == 1400 && ura->base_caps.wit == 1400, "URA caps 1400");
+    check(uni->base_caps.spd == 1300 && uni->base_caps.wit == 1800, "Unity Cup caps 1300/1800 Wit");
+    check(gm->base_caps.spd == 1500 && gm->base_caps.sta == 1400 &&
+          gm->base_caps.pwr == 1500 && gm->base_caps.gut == 1300 && gm->base_caps.wit == 1300,
+          "Grandmasters caps 1500/1400/1500/1300/1300");
+
+    check(ura->train_table[0][0][0] == 11 && ura->train_table[0][0][6] == -21, "URA Speed Lv1 exact");
+    check(uni->train_table[0][0][0] == 8 && uni->train_table[0][0][6] == -19, "Unity Speed Lv1 exact");
+    check(gm->train_table[0][0][0] == 10 && gm->train_table[0][0][6] == -19, "GM Speed Lv1 exact");
+
+    /* Unity Cup team-stat facility thresholds */
+    check(unity_facility_level_for_stat(199) == 1 && unity_facility_level_for_stat(200) == 2 &&
+          unity_facility_level_for_stat(339) == 2 && unity_facility_level_for_stat(340) == 3 &&
+          unity_facility_level_for_stat(509) == 3 && unity_facility_level_for_stat(510) == 4 &&
+          unity_facility_level_for_stat(609) == 4 && unity_facility_level_for_stat(610) == 5,
+          "Unity Cup facility levels follow team stat rank thresholds");
+
+    /* Grandmasters Slot #1 / Slot #5 Rule */
+    {
+        int lock_tab[8] = { GM_DARLEY, GM_GODOLPHIN, GM_GODOLPHIN, GM_GODOLPHIN,
+                            GM_DARLEY, GM_GODOLPHIN, GM_GODOLPHIN, GM_GODOLPHIN };
+        int ign_tab[8]  = { GM_DARLEY, GM_BYERLEY, GM_BYERLEY, GM_BYERLEY,
+                            GM_GODOLPHIN, GM_BYERLEY, GM_BYERLEY, GM_DARLEY };
+        int tie_tab[8]  = { GM_DARLEY, GM_BYERLEY, GM_BYERLEY, GM_BYERLEY,
+                            GM_GODOLPHIN, GM_BYERLEY, GM_BYERLEY, GM_BYERLEY };
+        int r_cnt = 0, b_cnt = 0, y_cnt = 0;
+
+        check(gm_resolve_tablet_goddess(lock_tab, &was_tie) == GM_DARLEY && !was_tie,
+              "GM Slot #1 == Slot #5 locks in immediately");
+        check(gm_resolve_tablet_goddess(ign_tab, &was_tie) == GM_DARLEY && !was_tie,
+              "GM ignores 3rd color even when highest overall (2 R vs 1 B, 5 Y ignored)");
+
+        uma_rng_seed(555u);
+        for (i = 0; i < 200; i++) {
+            int g = gm_resolve_tablet_goddess(tie_tab, &was_tie);
+            if (g == GM_DARLEY) r_cnt++;
+            else if (g == GM_GODOLPHIN) b_cnt++;
+            else y_cnt++;
+        }
+        check(r_cnt > 50 && b_cnt > 50 && y_cnt == 0,
+              "GM Slot #1/#5 tie breaks 50/50 and never picks 3rd color");
+    }
+
+    /* Grandmasters Darley Arabian Divine Wisdom */
+    gm_init(&gms);
+    gms.wisdom_ready = GM_DARLEY;
+    check(gm_activate_wisdom(&gms, &energy, &mood) == GM_DARLEY, "GM activate Darley Arabian");
+    check(energy == 100 && mood == MOOD_GREAT && gms.insight_lv[GM_DARLEY] == 1,
+          "Darley Arabian +50 EN (clamped), Mood Great, Insight Lv1");
+    check(gms.active_wisdom == GM_DARLEY && gms.wisdom_ready == GM_NONE,
+          "Darley Arabian active and ready cleared");
+    check(gm_milestone_for_turn(24, 78) == 0 && gm_milestone_for_turn(48, 78) == 1 &&
+          gm_milestone_for_turn(72, 78) == 2 && gm_milestone_for_turn(77, 78) == 3,
+          "GM milestones at 24/48/72/77 (5 turns after SWBC)");
+
+    /* Grandmasters Byerley Turk forces rainbow on off-specialty/low-bond card */
+    {
+        SupportSlot deck[SUPPORT_CARD_COUNT];
+        int grid[5][SUPPORT_CARD_COUNT];
+        const int (*cgrid)[SUPPORT_CARD_COUNT] = (const int (*)[SUPPORT_CARD_COUNT])grid;
+        int growth_z[5] = { 0, 0, 0, 0, 0 };
+        TrainingOutcome out_no, out_by;
+        const int *row = scenario_training_row(gm, 1, 1, 0); /* Stamina */
+        support_build_default_deck(deck, 100701, SCEN_GRANDMASTERS);
+        memset(grid, 0, sizeof(grid));
+        deck[0].bond = 10; /* Low-bond SPD Kitasan on STA facility */
+        grid[1][0] = 1;
+        support_calc_training(deck, cgrid, NULL, 1, row, growth_z, 0.0, 1.0, 0, 0, 0, 0, 0, &out_no);
+        support_calc_training(deck, cgrid, NULL, 1, row, growth_z, 0.0, 1.0, 0, 1, 0, 0, 0, &out_by);
+        check(out_no.rainbow_count == 0 && out_by.rainbow_count == 1 && out_by.stat_gain[1] > out_no.stat_gain[1],
+              "Byerley Turk forces rainbow on off-specialty low-bond card");
+    }
+
+    /* gm_add_fragment fills 8 slots and triggers wisdom_ready on 8th */
+    gm_init(&gms);
+    for (i = 0; i < 7; i++) {
+        check(gm_add_fragment(&gms, (i == 0 || i == 4) ? GM_GODOLPHIN : GM_DARLEY, &was_tie) == 0,
+              "gm_add_fragment before slot 8 does not trigger");
+    }
+    check(gm_add_fragment(&gms, GM_DARLEY, &was_tie) == 1 && gms.wisdom_ready == GM_GODOLPHIN,
+          "gm_add_fragment triggers on slot 8 with Slot #1/#5 lock-in");
+}
+
+static void test_career_snapshot_and_hazard_fixes(void) {
+    CareerState cs;
+    AppContext app;
+    int saved_grid[5][SUPPORT_CARD_COUNT];
+    int refund = 0;
+    TrainingOutcome out;
+    int f, s;
+    BuyableSkill bought;
+    HudConfig hcfg;
+
+    memset(&app, 0, sizeof(app));
+    calendar_init_default(&app.cal_tail, &app.cal_cur);
+    uma_rng_seed(1234u);
+
+    career_init_state(&cs, &GLOBAL_ROSTER[5], SCEN_UNITY_CUP, CAREER_FULL_TURNS, STYLE_END, 1);
+    support_build_default_deck(cs.deck, cs.trainee.id, SCEN_UNITY_CUP);
+    career_apply_deck_init_bonuses(&cs);
+    check(career_roll_turn_state(&app, &cs, 0) == 1, "Initial turn 1 roll succeeds");
+    career_push_snapshot(&app, &cs, "Turn 1");
+    memcpy(saved_grid, cs.support_grid, sizeof(saved_grid));
+
+    /* Unity Extreme Spirit Burst -> 0% fail rate even at 0 energy */
+    cs.energy = 0;
+    cs.unity.spirit_burst_ready[0] = 1;
+    career_preview_training(&cs, 0, &out);
+    check(out.final_fail_pct == 0, "Unity Extreme Spirit Burst forces 0% fail rate");
+
+    /* Discounted skill purchase + Undo/Redo must refund paid SP (108), NOT catalog (180) */
+    cs.skill_pts = 200;
+    cs.hint_lv[3] = 5; /* Professor of Curvature: 180 SP -> 108 SP */
+    bought = BUYABLE_SKILLS[3];
+    bought.cost_sp = support_discounted_cost(bought.cost_sp, cs.hint_lv[3]);
+    skill_deck_insert(&cs.skills_head, &cs.skills_tail, &bought);
+    cs.skill_pts -= bought.cost_sp;
+    career_push_snapshot(&app, &cs, "Bought discounted skill");
+
+    /* Advance to Turn 2, then Undo back to Turn 1 discounted-skill snapshot */
+    career_advance_turn_and_snapshot(&app, &cs, "Trained", 0);
+    check(cs.turn == 2 && cs.last_rolled_turn == 2, "Advance rolls turn 2 before snapshot");
+    check(history_undo(&cs.hist_cur) == 1, "Undo back to turn 1 skill snapshot");
+    career_restore_snapshot(&app, &cs, cs.hist_cur);
+    check(cs.turn == 1 && cs.last_rolled_turn == 1, "Restore preserves last_rolled_turn == turn");
+    check(career_roll_turn_state(&app, &cs, 0) == 0, "Undo does NOT re-roll turn 1");
+    {
+        int grid_match = 1;
+        for (f = 0; f < 5; f++) {
+            for (s = 0; s < SUPPORT_CARD_COUNT; s++) {
+                if (cs.support_grid[f][s] != saved_grid[f][s]) grid_match = 0;
+            }
+        }
+        check(grid_match == 1, "Undo restores exact turn 1 support_grid");
+    }
+    check(skill_deck_delete_by_name(&cs.skills_head, &cs.skills_tail, "Professor of Curvature", &refund) == 1,
+          "Delete discounted skill after Undo");
+    check(refund == 108, "Refund after Undo/Redo equals exact paid SP (108), not full 180");
+
+    /* Clamping outside training: caps capped at 2000, stats clamped to caps */
+    {
+        StatBlock over = { 2500, 1900, 1500, 0, -10 };
+        StatBlock caps = { 2100, 1300, 1300, 1300, 1800 };
+        support_clamp_caps(&caps);
+        support_clamp_stats(&over, &caps);
+        check(caps.spd == 2000 && over.spd == 2000 && over.sta == 1300 && over.gut == 1 && over.wit == 1,
+              "support_clamp_caps and support_clamp_stats clamp to [1, min(cap, 2000)]");
+    }
+
+    /* HUD truncation & NULL guard with 5 rainbow+hint cards on one facility */
+    hcfg.palette = PAL_PLAIN;
+    hcfg.playback = PLAY_INSTANT;
+    hcfg.ascii_mode = 1;
+    hud_render_career_dashboard(NULL, NULL);
+    memset(cs.support_grid, 0, sizeof(cs.support_grid));
+    memset(cs.support_hint_grid, 0, sizeof(cs.support_hint_grid));
+    for (s = 0; s < SUPPORT_MAX_PER_FAC; s++) {
+        cs.deck[s].bond = 100;
+        cs.support_grid[0][s] = 1;
+        cs.support_hint_grid[0][s] = 1;
+    }
+    hud_render_career_dashboard(&hcfg, &cs);
+    check(1, "HUD dashboard handles 5 rainbow+hint cards without underflow");
+
+    skill_deck_free(&cs.skills_head, &cs.skills_tail);
+    history_free(&cs.hist_head, &cs.hist_cur);
+    calendar_free(&app.cal_tail, &app.cal_cur);
+}
+
 int main(void) {
     uma_rng_seed(42u);
     printf("Running UMABELLI automated engine tests...\n");
@@ -389,6 +782,9 @@ int main(void) {
     test_all_courses_simulation();
     test_lists_and_recursion();
     test_edge_cases_and_serialization();
+    test_support_card_system();
+    test_scenario_mechanics();
+    test_career_snapshot_and_hazard_fixes();
 
     printf("Passed: %d | Failed: %d | Live allocations: %d\n",
            g_pass, g_fail, uma_mem_live_count());

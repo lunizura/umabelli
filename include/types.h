@@ -5,6 +5,14 @@
 #define COURSE_COUNT 14
 #define BUYABLE_SKILL_COUNT 24
 #define SUPPORT_CARD_COUNT 6
+#define SUPPORT_CATALOG_COUNT 22
+#define SUPPORT_MAX_LB 4
+#define SUPPORT_MAX_HINTS 3
+#define SUPPORT_MAX_PER_FAC 5
+#define SUPPORT_MAX_HINT_LV 5
+#define FRIEND_MAX_DATES 5
+#define SCENARIO_COUNT 3
+#define GM_TABLET_SLOTS 8
 #define MAX_RUNNERS 6
 #define MAX_SLOPES 6
 #define MAX_EQUIPPED_SKILLS 12
@@ -89,6 +97,43 @@ typedef enum {
     PLAY_INSTANT = 2
 } PlaybackMode;
 
+typedef enum {
+    SUP_RARITY_R = 0,
+    SUP_RARITY_SR = 1,
+    SUP_RARITY_SSR = 2
+} SupportRarity;
+
+typedef enum {
+    SUP_TYPE_SPD = 0,
+    SUP_TYPE_STA = 1,
+    SUP_TYPE_PWR = 2,
+    SUP_TYPE_GUT = 3,
+    SUP_TYPE_WIT = 4,
+    SUP_TYPE_FRIEND = 5,
+    SUP_TYPE_GROUP = 6
+} SupportType;
+
+typedef enum {
+    SUP_UNIQ_NONE = 0,
+    SUP_UNIQ_STATIC = 1,
+    SUP_UNIQ_RAMONU = 2,
+    SUP_UNIQ_LIGHT_HELLO = 3,
+    SUP_UNIQ_PROGENITORS = 4
+} SupportUniqueKind;
+
+typedef enum {
+    SCEN_URA = 0,
+    SCEN_UNITY_CUP = 1,
+    SCEN_GRANDMASTERS = 2
+} ScenarioId;
+
+typedef enum {
+    GM_NONE = -1,
+    GM_DARLEY = 0,
+    GM_GODOLPHIN = 1,
+    GM_BYERLEY = 2
+} GoddessColor;
+
 typedef struct {
     int spd;
     int sta;
@@ -162,12 +207,102 @@ typedef struct {
     int trigger_phase;
 } BuyableSkill;
 
+/* Const catalog specification at MLB (R: Lv40, SR: Lv45, SSR: Lv50). */
 typedef struct {
+    int id;
+    int char_id;
     const char *name;
-    int specialty_stat;
-    double friend_bonus;
+    const char *title;
+    SupportRarity rarity;
+    SupportType type;
+    int friend_bonus;
+    int train_eff;
+    int mood_eff;
+    int spec_prio;
+    int stat_bonus[5];
+    int sp_bonus;
+    int init_stat[5];
+    int init_bond;
+    int race_bonus;
+    int fan_bonus;
+    int hint_lv;
+    int hint_freq;
+    int wit_friend_rec;
+    int event_rec;
+    int event_eff;
+    int fail_prot;
+    int ecr;
+    SupportUniqueKind uniq_kind;
+    int uniq_friend_bonus;
+    int uniq_train_eff;
+    int uniq_mood_eff;
+    int uniq_spec_prio;
+    int uniq_race_bonus;
+    int uniq_fail_prot;
+    int uniq_ecr;
+    int uniq_init_bond;
+    int uniq_init_stat[5];
+    int uniq_stat_bonus[5];
+    const char *uniq_desc;
+    int hint_skill_ids[SUPPORT_MAX_HINTS];
+    int data_partial;
+} SupportCardSpec;
+
+/* Runtime support card instance inside a 6-card career deck. */
+typedef struct {
+    int catalog_idx;
+    int limit_break;
+    int level;
+    int is_borrow;
     int bond;
-} SupportCard;
+    int date_unlocked;
+    int dates_done;
+} SupportSlot;
+
+/* Evaluated effective bonuses for a support card at its current level/state. */
+typedef struct {
+    int friend_bonus;
+    int uniq_friend_bonus;
+    int train_eff;
+    int uniq_train_eff;
+    int mood_eff;
+    int spec_prio;
+    int uniq_spec_prio;
+    int stat_bonus[5];
+    int sp_bonus;
+    int init_stat[5];
+    int init_bond;
+    int race_bonus;
+    int fan_bonus;
+    int hint_lv;
+    int hint_freq;
+    int wit_friend_rec;
+    int event_rec;
+    int event_eff;
+    int fail_prot;
+    int ecr;
+} SupportEffStats;
+
+typedef struct {
+    int team_stats[5];
+    int spirit_flame[5];
+    int spirit_burst_ready[5];
+    int burst_gauge;
+    int spirit_burst_count;
+    int team_wins;
+    int team_race_done[5];
+    int extreme_burst_mode;
+} UnityState;
+
+typedef struct {
+    int tablet[GM_TABLET_SLOTS];
+    int tablet_count;
+    int fac_fragment[5];
+    int insight_lv[3];
+    int active_wisdom;
+    int wisdom_ready;
+    int milestone_done[4];
+} GrandmastersState;
 
 typedef struct SkillNode {
     BuyableSkill skill;
@@ -178,18 +313,29 @@ typedef struct SkillNode {
 typedef struct TurnSnapshotNode {
     int turn;
     StatBlock stats;
+    StatBlock stat_caps;
     int energy;
     int mood;
     int skill_pts;
+    int fans;
+    int charming;
     int facility_lv[5];
     int facility_cnt[5];
+    int support_grid[5][SUPPORT_CARD_COUNT];
+    int support_hint_grid[5][SUPPORT_CARD_COUNT];
     int support_bonds[SUPPORT_CARD_COUNT];
+    int support_date_unlocked[SUPPORT_CARD_COUNT];
+    int support_dates_done[SUPPORT_CARD_COUNT];
+    int hint_lv[BUYABLE_SKILL_COUNT];
     int night_owl;
     int g1_wins;
     int insp1_done;
     int insp2_done;
     int last_rolled_turn;
+    UnityState unity;
+    GrandmastersState gm;
     int equipped_skill_ids[MAX_EQUIPPED_SKILLS];
+    int equipped_skill_paid_sp[MAX_EQUIPPED_SKILLS];
     int equipped_skill_count;
     struct CalendarNode *cal_cur_ref;
     char action_desc[96];
@@ -326,19 +472,25 @@ typedef struct {
 } HudConfig;
 
 typedef struct {
+    ScenarioId scenario_id;
     UmaCard trainee;
     RunningStyle style;
     StatBlock stats;
+    StatBlock stat_caps;
     int energy;
     MoodLevel mood;
     int skill_pts;
+    int fans;
+    int charming;
     int turn;
     int max_turns;
     int is_career_mode;
     int facility_lv[5];
     int facility_cnt[5];
     int support_grid[5][SUPPORT_CARD_COUNT];
-    SupportCard deck[SUPPORT_CARD_COUNT];
+    int support_hint_grid[5][SUPPORT_CARD_COUNT];
+    SupportSlot deck[SUPPORT_CARD_COUNT];
+    int hint_lv[BUYABLE_SKILL_COUNT];
     int parent1_uid;
     int parent2_uid;
     int night_owl;
@@ -346,6 +498,8 @@ typedef struct {
     int last_rolled_turn;
     int insp1_done;
     int insp2_done;
+    UnityState unity;
+    GrandmastersState gm;
     SkillNode *skills_head;
     SkillNode *skills_tail;
     TurnSnapshotNode *hist_head;
