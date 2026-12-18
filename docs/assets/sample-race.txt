@@ -1,0 +1,34 @@
+  ┌──────────────────────────────────────────────────────────────────────────────────┐
+  │ [URA] UMABELLI // TRACEN COGITATOR (GLOBAL 2ND ANNI ENGINE)                      │
+  │ HEADLESS QUICK-SIM | Seed:42 | Monte Carlo N=200 | ISO C11                       │
+  └──────────────────────────────────────────────────────────────────────────────────┘
+
+  Pre-Race Monte Carlo Forecast (N=200):
+    L1 * Gold Ship            | Win:  94.0% | Top-3:  99.5% | Avg: 2:24.65
+    L2   Narita Taishin       | Win:   0.0% | Top-3:  73.5% | Avg: 2:25.25
+    L3   Seiun Sky            | Win:   0.0% | Top-3:   1.0% | Avg: 2:25.51
+    L4   Special Week         | Win:   0.0% | Top-3:   6.5% | Avg: 2:25.41
+    L5   Biwa Hayahide        | Win:   0.0% | Top-3:  23.0% | Avg: 2:25.33
+    L6   Nice Nature          | Win:   6.0% | Top-3:  96.5% | Avg: 2:25.02
+
+  ┌──────────────────────────────────────────────────────────────────────────────────┐
+  │ OFFICIAL PHOTO FINISH // Arima Kinen (Nakayama)            (2500m Turf, Firm )   │
+  ├──────────────────────────────────────────────────────────────────────────────────┤
+  │ Pos | Runner                 | Style | DispTime | Margin  | EndHP | MC Win%      │
+  │  1  |   Nice Nature          | Late  |  2:25.01 | ---     |   13% |   6.0%       │
+  │  2  | * Gold Ship            | End   |  2:25.08 | 0.5 L   |   15% |  94.0%       │
+  │  3  |   Biwa Hayahide        | Pace  |  2:25.18 | 1.1 L   |   12% |   0.0%       │
+  │  4  |   Narita Taishin       | End   |  2:25.19 | 1.1 L   |   16% |   0.0%       │
+  │  5  |   Seiun Sky            | Front |  2:25.44 | 2.6 L   |   12% |   0.0%       │
+  │  6  |   Special Week         | Pace  |  2:25.76 | 4.5 L   |   16% |   0.0%       │
+  └──────────────────────────────────────────────────────────────────────────────────┘
+
+  Key Telemetry Events:
+    - Gates open! Race telemetry active.
+    - Special Week: Dazzl'n Diver
+    - Gold Ship: Anchors Aweigh!
+    - Gold Ship: Swinging Maestro
+    - Gold Ship: Professor of Curvature
+    - Seiun Sky: Angling and Scheming
+    - Narita Taishin: Hephaestus
+    - PHASE 3/4: LAST SPURT ENGAGED!
