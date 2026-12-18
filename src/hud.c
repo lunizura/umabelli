@@ -388,7 +388,7 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
     const ScenarioSpec *sc;
     const char *vb;
     char en_bar[48];
-    char linebuf[160];
+    char linebuf[256];
     int summer;
     int lv6_active;
     int byerley_active;
@@ -463,10 +463,10 @@ void hud_render_career_dashboard(const HudConfig *cfg, const CareerState *cs) {
         int rainbow = 0;
         int any_hint = 0;
         int disp_lv = summer ? 5 : cs->facility_lv[f];
-        char lv_buf[8];
+        char lv_buf[24];
         char slots[128];
-        char scen_tag[16];
-        char badge[16];
+        char scen_tag[32];
+        char badge[24];
         size_t pos = 0;
         slots[0] = '\0';
         scen_tag[0] = '\0';

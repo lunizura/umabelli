@@ -341,7 +341,7 @@ void career_push_snapshot(const AppContext *app, CareerState *cs, const char *de
         sn = sn->next;
     }
     if (desc != NULL) {
-        strncpy(snap.action_desc, desc, sizeof(snap.action_desc) - 1);
+        snprintf(snap.action_desc, sizeof(snap.action_desc), "%.95s", desc);
     }
     history_push(&cs->hist_head, &cs->hist_cur, &snap);
 }
@@ -661,7 +661,7 @@ static void execute_training(const AppContext *app, CareerState *cs, int fac_idx
 
     support_clamp_stats(&cs->stats, &cs->stat_caps);
     {
-        char lv_s[8];
+        char lv_s[24];
         if (use_lv6) {
             snprintf(lv_s, sizeof(lv_s), "Lv5+");
         } else {
@@ -765,7 +765,7 @@ static void execute_recreation(const AppContext *app, CareerState *cs) {
                 cs->night_owl = 0;
             }
             support_clamp_stats(&cs->stats, &cs->stat_caps);
-            snprintf(note, sizeof(note), "Date #%d: %s (+%d EN, +%d SP)",
+            snprintf(note, sizeof(note), "Date #%d: %.32s (+%d EN, +%d SP)",
                      cs->deck[idx].dates_done, sp->name, en_gain, sp_gain);
             printf("  %s\n", note);
             maybe_add_gm_fragment(cs, uma_rand_int(0, 2), 1);
@@ -832,7 +832,7 @@ static void manage_skill_shop(const AppContext *app, CareerState *cs) {
                         char note[96];
                         cs->skill_pts -= paid;
                         printf("  Learned '%s' for %d SP!\n", sk->name, paid);
-                        snprintf(note, sizeof(note), "Learned skill: %s (%d SP)", sk->name, paid);
+                        snprintf(note, sizeof(note), "Learned skill: %.40s (%d SP)", sk->name, paid);
                         career_push_snapshot(app, cs, note);
                     } else if (res == 0) {
                         printf("  [!] Already learned.\n");
@@ -1218,7 +1218,7 @@ void run_career_session(AppContext *app) {
                 } else if (g == GM_BYERLEY) {
                     printf("  Every support card on chosen facility triggers Rainbow Training this turn!\n");
                 }
-                snprintf(note, sizeof(note), "Divine Wisdom: %s", gm_goddess_name(g));
+                snprintf(note, sizeof(note), "Divine Wisdom: %.48s", gm_goddess_name(g));
                 career_push_snapshot(app, &cs, note);
             }
         } else if (action == 0) {
