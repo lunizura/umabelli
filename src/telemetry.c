@@ -6,6 +6,37 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void sanitize_hof_field(const char *src, char *dst, size_t dst_size) {
+    size_t i = 0;
+    if (dst == NULL || dst_size == 0) {
+        return;
+    }
+    if (src != NULL) {
+        while (src[i] != '\0' && i + 1 < dst_size) {
+            char ch = src[i];
+            dst[i] = (ch == '|' || ch == '\r' || ch == '\n') ? '/' : ch;
+            i++;
+        }
+    }
+    dst[i] = '\0';
+}
+
+static void write_csv_escaped(FILE *fp, const char *s) {
+    fputc('"', fp);
+    if (s != NULL) {
+        while (*s != '\0') {
+            if (*s == '"') {
+                fputc('"', fp);
+            }
+            if (*s != '\r' && *s != '\n') {
+                fputc(*s, fp);
+            }
+            s++;
+        }
+    }
+    fputc('"', fp);
+}
+
 int hof_save_to_file(const VeteranNode *head, const char *path) {
     FILE *fp = fopen(path, "w");
     const VeteranNode *p = head;
@@ -13,8 +44,12 @@ int hof_save_to_file(const VeteranNode *head, const char *path) {
         return 0;
     }
     while (p != NULL) {
+        char safe_name[48];
+        char safe_title[48];
+        sanitize_hof_field(p->name, safe_name, sizeof(safe_name));
+        sanitize_hof_field(p->title, safe_title, sizeof(safe_title));
         fprintf(fp, "%d|%d|%s|%s|%d|%d|%d|%d|%d|%d|%s|%d|%d|%d|%d\n",
-                p->uid, p->card_id, p->name, p->title,
+                p->uid, p->card_id, safe_name, safe_title,
                 p->final_stats.spd, p->final_stats.sta, p->final_stats.pwr,
                 p->final_stats.gut, p->final_stats.wit,
                 p->rating, p->rank_grade,
@@ -70,8 +105,10 @@ int telemetry_export_race_csv(const RaceResult *res, const char *csv_path) {
     fprintf(fp, "sim_time_sec,phase,distance_m,speed_ms,hp_pct,event_note\n");
     for (i = 0; i < res->sample_count; i++) {
         const RaceTickSample *s = &res->samples[i];
-        fprintf(fp, "%.2f,%d,%.2f,%.2f,%.2f,\"%s\"\n",
-                s->sim_time, s->phase, s->dist_m, s->speed, s->hp_pct, s->event_note);
+        fprintf(fp, "%.2f,%d,%.2f,%.2f,%.2f,",
+                s->sim_time, s->phase, s->dist_m, s->speed, s->hp_pct);
+        write_csv_escaped(fp, s->event_note);
+        fputc('\n', fp);
     }
     fclose(fp);
     return 1;

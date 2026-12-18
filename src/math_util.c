@@ -1,3 +1,7 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include "math_util.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -26,7 +30,7 @@ double uma_clamp(double v, double lo, double hi) {
 double uma_sqrt(double x) {
     double g;
     int i;
-    if (x <= 0.0) {
+    if (x != x || x <= 0.0) {
         return 0.0;
     }
     g = (x >= 1.0) ? x * 0.5 : 1.0;
@@ -114,7 +118,7 @@ double uma_pow(double base, double exp_val) {
 
 double uma_log10(double x) {
     const double INV_LN10 = 0.43429448190325182765;
-    if (x <= 0.0) {
+    if (x != x || x <= 0.0) {
         return 0.0;
     }
     return uma_ln(x) * INV_LN10;
@@ -150,17 +154,21 @@ int uma_rand_int(int lo, int hi) {
     return lo + (int)(uma_rand_u32() % span);
 }
 
-/* Busy-wait delay using standard clock() to stay strictly within ISO C11 headers. */
+/* Yielding sleep on Windows avoids spinning a CPU core; clock() fallback keeps ISO C11 portability. */
 void uma_sleep_ms(int ms) {
-    clock_t start;
-    double target;
     if (ms <= 0) {
         return;
     }
-    start = clock();
-    target = ((double)ms / 1000.0) * (double)CLOCKS_PER_SEC;
-    while ((double)(clock() - start) < target) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    {
+        clock_t start = clock();
+        double target = ((double)ms / 1000.0) * (double)CLOCKS_PER_SEC;
+        while ((double)(clock() - start) < target) {
+        }
     }
+#endif
 }
 
 /* Allocation counter wrapper verifies balanced malloc/free pairs across modules. */
@@ -214,6 +222,7 @@ int read_int_range(const char *prompt, int lo, int hi) {
     do {
         if (prompt != NULL) {
             printf("%s", prompt);
+            fflush(stdout);
         }
         if (!read_line(buf, (int)sizeof(buf))) {
             return lo;
@@ -237,9 +246,13 @@ int read_int_range(const char *prompt, int lo, int hi) {
 void read_nonempty_string(const char *prompt, char *out, int size) {
     char buf[128];
     int i, j;
+    if (out == NULL || size <= 1) {
+        return;
+    }
     do {
         if (prompt != NULL) {
             printf("%s", prompt);
+            fflush(stdout);
         }
         if (!read_line(buf, (int)sizeof(buf))) {
             strncpy(out, "Default", (size_t)(size - 1));
@@ -310,5 +323,6 @@ int str_contains_ci(const char *haystack, const char *needle) {
 void press_enter_to_continue(void) {
     char tmp[16];
     printf("\n  Press [Enter] to continue...");
+    fflush(stdout);
     read_line(tmp, (int)sizeof(tmp));
 }

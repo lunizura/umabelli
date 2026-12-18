@@ -410,9 +410,18 @@ void simulate_race(const RacerConfig *configs, int n_runners, int course_idx,
                    const MonteCarloForecast *forecast,
                    RaceFrameHook hook, void *userdata,
                    RaceResult *out_result) {
-    const CourseSpec *course = &G1_COURSES[course_idx];
-    DistanceType dtype = course_distance_type(course->distance_m);
-    double base_speed = 20.0 - ((double)course->distance_m - 2000.0) / 1000.0;
+    const CourseSpec *course;
+    DistanceType dtype;
+    double base_speed;
+    if (configs == NULL) {
+        return;
+    }
+    if (course_idx < 0 || course_idx >= COURSE_COUNT) {
+        course_idx = 0;
+    }
+    course = &G1_COURSES[course_idx];
+    dtype = course_distance_type(course->distance_m);
+    base_speed = 20.0 - ((double)course->distance_m - 2000.0) / 1000.0;
     double ground_hp_mod = 1.0;
     RacerState runners[MAX_RUNNERS];
     int order[MAX_RUNNERS];
@@ -836,6 +845,11 @@ void run_monte_carlo_forecast(const RacerConfig *configs, int n_runners,
     RaceResult res;
     int s, i;
 
+    if (configs == NULL || out_forecast == NULL) {
+        return;
+    }
+    if (n_runners < 1) n_runners = 1;
+    if (n_runners > MAX_RUNNERS) n_runners = MAX_RUNNERS;
     if (simulations < 1) simulations = 1;
     memset(out_forecast, 0, sizeof(*out_forecast));
     out_forecast->simulations = simulations;
@@ -880,9 +894,21 @@ void format_rank_grade(int rating, char *out_grade, int out_size) {
 }
 
 void format_race_time(double sec, char *out, int out_size) {
-    int mins = (int)(sec / 60.0);
-    double rem = sec - (double)mins * 60.0;
-    snprintf(out, (size_t)out_size, "%d:%05.2f", mins, rem);
+    int total_cs;
+    int mins;
+    int secs;
+    int cs;
+    if (out == NULL || out_size <= 0) {
+        return;
+    }
+    if (sec < 0.0 || sec != sec) {
+        sec = 0.0;
+    }
+    total_cs = (int)(sec * 100.0 + 0.5);
+    mins = total_cs / 6000;
+    secs = (total_cs % 6000) / 100;
+    cs = total_cs % 100;
+    snprintf(out, (size_t)out_size, "%d:%02d.%02d", mins, secs, cs);
 }
 
 void format_margin(double lead_disp_time, double my_disp_time, char *out, int out_size) {

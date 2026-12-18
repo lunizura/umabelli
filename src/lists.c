@@ -34,6 +34,8 @@ void history_push(TurnSnapshotNode **head, TurnSnapshotNode **cur, const TurnSna
         (*cur)->next = node;
         node->prev = *cur;
         *cur = node;
+    } else {
+        uma_free(node);
     }
 }
 
@@ -122,6 +124,9 @@ int skill_deck_insert(SkillNode **head, SkillNode **tail, const BuyableSkill *sk
 /* Prefer exact case-insensitive match before substring fallback to avoid accidental deletes. */
 int skill_deck_delete_by_name(SkillNode **head, SkillNode **tail, const char *name, int *out_refund_sp) {
     int pass;
+    if (name == NULL || name[0] == '\0') {
+        return 0;
+    }
     for (pass = 0; pass < 2; pass++) {
         SkillNode *p = *head;
         while (p != NULL) {
@@ -257,7 +262,7 @@ int calendar_delete_by_name(CalendarNode **tail, CalendarNode **cur, const char 
     CalendarNode *head;
     int pass;
 
-    if (*tail == NULL) {
+    if (*tail == NULL || query == NULL || query[0] == '\0') {
         return 0;
     }
     head = (*tail)->next;
@@ -329,7 +334,8 @@ void calendar_display(const CalendarNode *tail, const CalendarNode *cur) {
     head = tail->next;
     p = head;
     do {
-        const CourseSpec *c = &G1_COURSES[p->course_idx];
+        int cidx = (p->course_idx >= 0 && p->course_idx < COURSE_COUNT) ? p->course_idx : 0;
+        const CourseSpec *c = &G1_COURSES[cidx];
         printf("  %s %2d. %-25s | %-30s | %dm %s\n",
                (p == cur) ? "->" : "  ",
                idx++, p->season_label, cal_node_title(p),

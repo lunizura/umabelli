@@ -89,7 +89,22 @@ static void build_npc_rivals(RacerConfig *field, int n_runners, const CourseSpec
             }
         }
         if (idx < 0) {
-            idx = (i * 11) % ROSTER_COUNT;
+            int offset;
+            idx = 0;
+            for (offset = 0; offset < ROSTER_COUNT; offset++) {
+                int cand = (i * 11 + offset) % ROSTER_COUNT;
+                int dup = 0;
+                for (j = 0; j < i; j++) {
+                    if (used_ids[j] == GLOBAL_ROSTER[cand].id) {
+                        dup = 1;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    idx = cand;
+                    break;
+                }
+            }
         }
         used_ids[i] = GLOBAL_ROSTER[idx].id;
         field[i].card = GLOBAL_ROSTER[idx];
